@@ -15,10 +15,23 @@ ALTER TABLE balance_transactions ENABLE ROW LEVEL SECURITY;
 -- 1. `users`: auth role for login/signup; admin & staff see rows allowed by column grants;
 --    customers see & update only their own row (and cannot change their role).
 DROP POLICY IF EXISTS p_users_auth_access ON users;
-CREATE POLICY p_users_auth_access ON users
-    FOR ALL TO ev_app_auth
-    USING (TRUE)
+DROP POLICY IF EXISTS p_users_auth_select ON users;
+DROP POLICY IF EXISTS p_users_auth_insert ON users;
+DROP POLICY IF EXISTS p_users_auth_update ON users;
+
+CREATE POLICY p_users_auth_select ON users
+    FOR SELECT TO ev_app_auth
+    USING (TRUE);
+
+CREATE POLICY p_users_auth_insert ON users
+    FOR INSERT TO ev_app_auth
     WITH CHECK (role = 'CUSTOMER');
+
+-- Column-level GRANT in 08_roles_grants.sql restricts ev_app_auth UPDATE strictly to `last_login_at`
+CREATE POLICY p_users_auth_update ON users
+    FOR UPDATE TO ev_app_auth
+    USING (TRUE)
+    WITH CHECK (TRUE);
 
 DROP POLICY IF EXISTS p_users_admin_staff ON users;
 CREATE POLICY p_users_admin_staff ON users

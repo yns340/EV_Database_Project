@@ -26,11 +26,12 @@ def _require_env(name: str) -> str:
     return value
 
 
-def _base_conn_kwargs() -> dict[str, str]:
+def _base_conn_kwargs() -> dict[str, str | int]:
     return {
         "dbname": _require_env("DB_NAME"),
         "host": os.getenv("DB_HOST", "localhost"),
         "port": os.getenv("DB_PORT", "5432"),
+        "connect_timeout": 5,
     }
 
 

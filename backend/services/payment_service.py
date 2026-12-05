@@ -33,7 +33,7 @@ def pay_session(user: CurrentUser, session_id: int) -> bool:
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
     with user_transaction(user) as cur:
         cur.execute(
-            "SELECT fn_pay_session(%s, %s) AS paid",
+            "SELECT fn_pay_session(%s::BIGINT, %s::BIGINT) AS paid",
             (session_id, user.user_id),
         )
         return bool(cur.fetchone()["paid"])
@@ -67,7 +67,7 @@ def top_up_balance(
     target_customer = user.user_id if user.role == Role.CUSTOMER else (customer_id or user.user_id)
     with user_transaction(user) as cur:
         cur.execute(
-            "CALL sp_top_up_balance(%s, %s, %s, %s)",
+            "CALL sp_top_up_balance(%s::BIGINT, %s::NUMERIC, %s::BIGINT, %s::VARCHAR)",
             (target_customer, amount, user.user_id, note),
         )
 

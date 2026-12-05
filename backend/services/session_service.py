@@ -149,6 +149,6 @@ def finish_session(
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
     with user_transaction(user) as cur:
         cur.execute(
-            "CALL sp_finish_session(%s, %s, %s, NULL)",
+            "CALL sp_finish_session(%s::BIGINT, %s::NUMERIC, %s::NUMERIC, NULL::TIMESTAMPTZ)",
             (session_id, energy_kwh, solar_battery_kwh),
         )

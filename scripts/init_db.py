@@ -15,10 +15,37 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from psycopg import sql
+import psycopg
 
 from backend.db import DatabaseConfigError, get_owner_connection
 
 DB_DIR = PROJECT_ROOT / "db"
+
+
+def ensure_database_exists() -> None:
+    """Create `DB_NAME` if it does not exist yet by connecting to `postgres`."""
+    target_db = os.getenv("DB_NAME", "ev_charging")
+    host = os.getenv("DB_HOST", "localhost")
+    port = os.getenv("DB_PORT", "5432")
+    user = os.getenv("DB_USER")
+    password = os.getenv("DB_PASSWORD")
+    if not user or not password:
+        raise DatabaseConfigError("DB_USER and DB_PASSWORD must be set in .env.")
+
+    with psycopg.connect(
+        dbname="postgres",
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        connect_timeout=5,
+        autocommit=True,
+    ) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (target_db,))
+            if cur.fetchone() is None:
+                print(f"Creating database '{target_db}'...")
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db)))
 
 ROLE_ENV_PAIRS = [
     ("DB_AUTH_USER", "DB_AUTH_PASSWORD"),
@@ -60,6 +87,7 @@ def run_migrations(*, reset: bool = False) -> int:
         return 0
 
     try:
+        ensure_database_exists()
         with get_owner_connection() as conn:
             with conn.transaction():
                 with conn.cursor() as cur:

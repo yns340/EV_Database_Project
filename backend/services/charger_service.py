@@ -111,7 +111,7 @@ def find_available_chargers(
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
     with user_transaction(user) as cur:
         cur.execute(
-            "SELECT * FROM fn_available_chargers(%s, %s, %s, %s, %s)",
+            "SELECT * FROM fn_available_chargers(%s::BIGINT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::BIGINT, %s::NUMERIC)",
             (vehicle_id, start_time, end_time, station_id, max_price),
         )
         return [dict(r) for r in cur.fetchall()]
