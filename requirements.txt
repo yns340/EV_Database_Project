@@ -1,0 +1,18 @@
+# Database driver (PostgreSQL 19)
+psycopg[binary]>=3.2
+
+# Auth
+bcrypt>=4.2
+
+# Configuration (.env)
+python-dotenv>=1.0
+
+# GUI (st.navigation / st.Page require >= 1.36)
+streamlit>=1.40
+pandas>=2.2
+
+# Demo data generation (scripts/seed.py)
+Faker>=30.0
+
+# Tests
+pytest>=8.0
