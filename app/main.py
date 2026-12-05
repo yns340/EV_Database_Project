@@ -17,6 +17,7 @@ from app.auth_guard import (
 )
 from backend.db import DatabaseConfigError
 from backend.models import Role
+from backend.queries import report_queries
 from backend.security import AuthenticationError
 from backend.services import auth_service
 
@@ -181,8 +182,13 @@ def main() -> None:
         st.markdown(f"**{user.full_name}**")
         badge = f"`{user.role.value}`" + (" · `DEMO STUB`" if user.is_demo else "")
         st.caption(f"{user.email}  \nRole: {badge}")
-        if user.balance is not None:
-            st.metric("Wallet Balance", f"{user.balance:.2f} TRY")
+        if user.role == Role.CUSTOMER:
+            try:
+                live_bal = report_queries.get_customer_wallet_balance(user)
+            except Exception:
+                live_bal = user.balance
+            if live_bal is not None:
+                st.metric("Wallet Balance", f"{live_bal:.2f} TRY")
         if st.button("Sign Out", use_container_width=True):
             logout_user()
             st.rerun()
