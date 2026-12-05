@@ -1,20 +1,116 @@
-"""Admin-only User & Role management."""
+"""Admin-only User & Role-Based Access Control management page."""
 
+from datetime import date
+import pandas as pd
 import streamlit as st
 
-from app.auth_guard import require_page_role
+from app import demo_data
+from app.auth_guard import DEMO_USERS, require_page_role
+from app.components.filters import render_pagination, render_sql_preview
 from backend.models import Role
+from backend.services import station_service, user_service
 
 user = require_page_role(Role.ADMIN)
 
 st.title("🛡️ Users & Role-Based Access Control")
-st.caption("Create `STAFF` / `ADMIN` accounts, assign stations, and activate/deactivate users.")
+st.caption("Manage `ADMIN`, `STAFF`, and `CUSTOMER` accounts and enforce role separation (Feedback F1).")
 
-with st.form("user_search_form"):
-    c1, c2, c3 = st.columns(3)
-    text_q = c1.text_input("Name or Email (`ILIKE`)")
-    role_filter = c2.selectbox("Role", ["ALL", Role.ADMIN.value, Role.STAFF.value, Role.CUSTOMER.value])
-    active_filter = c3.selectbox("Account Status", ["ALL", "ACTIVE", "DEACTIVATED"])
-    st.form_submit_button("Search Users")
+stations = demo_data.DEMO_STATIONS if user.is_demo else station_service.list_stations(user)
+station_choices: dict[str, int | None] = {"Unassigned / HQ": None}
+for s in stations:
+    station_choices[f"{s['name']} ({s['city']})"] = int(s["station_id"])
 
-st.info("Next step (Berke + Sude — M2): connect `user_service.search_users()` and staff creation form.")
+tab_search, tab_create = st.tabs(["Search Users & Manage Status", "Create Staff / Admin Account"])
+
+with tab_search:
+    with st.form("user_search_form"):
+        c1, c2, c3, c4 = st.columns(4)
+        q_text = c1.text_input("Name or Email (`ILIKE`)")
+        role_opt = c2.selectbox("Role", ["ALL", Role.ADMIN.value, Role.STAFF.value, Role.CUSTOMER.value])
+        status_opt = c3.selectbox("Account Status", ["ALL", "ACTIVE", "DEACTIVATED"])
+        sort_by = c4.selectbox("Sort By", ["created_at", "full_name", "email", "role"])
+        if st.form_submit_button("Search Users", type="primary"):
+            st.session_state["adm_usr_page"] = 0
+
+    if user.is_demo:
+        demo_rows = [
+            {
+                "user_id": u.user_id,
+                "full_name": u.full_name,
+                "email": u.email,
+                "role": u.role.value,
+                "is_active": u.is_active,
+            }
+            for u in DEMO_USERS.values()
+        ]
+        st.dataframe(pd.DataFrame(demo_rows), use_container_width=True, hide_index=True)
+    else:
+        offset = int(st.session_state.get("adm_usr_page", 0)) * 25
+        active_val = None if status_opt == "ALL" else (status_opt == "ACTIVE")
+        role_val = None if role_opt == "ALL" else role_opt
+
+        page = user_service.search_users(
+            user,
+            search_text=q_text,
+            role=role_val,
+            is_active=active_val,
+            sort_by=sort_by,
+            limit=25,
+            offset=offset,
+            include_sql=True,
+        )
+        st.dataframe(pd.DataFrame(page.rows), use_container_width=True, hide_index=True)
+        render_pagination("adm_usr", page.total_count, page_size=25)
+        render_sql_preview(page.rendered_sql, is_admin=True)
+
+        if page.rows:
+            st.divider()
+            st.subheader("Activate / Deactivate Account")
+            user_map = {
+                f"#{r['user_id']} · {r['full_name']} ({r['email']} — {r['role']})": r
+                for r in page.rows
+            }
+            chosen_label = st.selectbox("User", list(user_map.keys()))
+            chosen = user_map[chosen_label]
+            next_state = not bool(chosen["is_active"])
+            btn_label = "Activate User" if next_state else "Deactivate User"
+            if st.button(btn_label):
+                try:
+                    user_service.set_user_active(user, int(chosen["user_id"]), next_state)
+                    st.success(f"Updated status for {chosen['email']}.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+
+with tab_create:
+    st.subheader("Create New Staff or Admin Account")
+    with st.form("create_staff_admin_form"):
+        u1, u2 = st.columns(2)
+        full_name = u1.text_input("Full Name")
+        email = u2.text_input("Email Address")
+
+        u3, u4 = st.columns(2)
+        new_role = u3.selectbox("Role", [Role.STAFF.value, Role.ADMIN.value])
+        password = u4.text_input("Initial Password (min 8 chars)", type="password")
+
+        u5, u6, u7 = st.columns(3)
+        st_pick = u5.selectbox("Assigned Station (for STAFF)", list(station_choices.keys()))
+        job_title = u6.text_input("Job Title", value="Station Operator")
+        hire_dt = u7.date_input("Hire Date", value=date.today())
+
+        if st.form_submit_button("Create Account", type="primary", disabled=user.is_demo):
+            try:
+                uid = user_service.create_staff_or_admin(
+                    user,
+                    full_name=full_name,
+                    email=email,
+                    plain_password=password,
+                    role=new_role,
+                    station_id=station_choices[st_pick],
+                    job_title=job_title,
+                    hire_date=hire_dt,
+                )
+                st.success(f"Created {new_role} account #{uid} ({email}).")
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
