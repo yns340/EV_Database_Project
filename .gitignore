@@ -1,4 +1,15 @@
+# Python
 .venv/
-.env
 __pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# OS / editors
 .DS_Store
+Thumbs.db
+.vscode/
+.idea/
