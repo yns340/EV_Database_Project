@@ -215,7 +215,7 @@ def explain_session_date_index(
 
 def get_customer_wallet_balance(user: CurrentUser) -> Decimal | None:
     """Fetch the latest wallet balance for a logged-in customer."""
-    if user.role != Role.CUSTOMER or user.is_demo:
+    if user.role != Role.CUSTOMER:
         return user.balance
     with user_transaction(user) as cur:
         cur.execute(

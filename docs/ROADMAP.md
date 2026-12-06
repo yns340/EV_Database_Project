@@ -151,23 +151,23 @@ report_queries    daily_revenue(from, to, station_id) ; monthly_revenue(...) ; b
 
 | ID | Requirement | Source | Planned implementation | Location |
 |---|---|---|---|---|
-| R1 | Main tables Customer, Vehicle, Charger, Session, Reservation | Proposal DDL | `02_tables.sql` | |
-| R2 | Solar_Panel, Battery_Storage tables | Proposal DDL | `02_tables.sql` + log tables | |
-| R3 | ALTER TABLE during development | Proposal DDL | `03_alter.sql` | |
-| R4 | Monthly revenue view | Proposal DDL | `v_monthly_customer_revenue`, `v_station_monthly_revenue` | |
-| R5 | Index on session dates | Proposal DDL | `idx_sessions_start_time` + EXPLAIN evidence | |
-| R6 | Insert users, vehicles, reservations | Proposal DML | services + GUI forms | |
-| R7 | Update duration, kWh, cost when session finishes | Proposal DML | `sp_finish_session` | |
-| R8 | Trigger creates invoice | Proposal DML | `trg_create_invoice` | |
-| R9 | Stored procedure calculates cost | Proposal DML | `calculate_session_cost` | |
-| R10 | Transaction for balance deduction | Proposal DML | `fn_pay_session` (+ `FOR UPDATE`) | |
-| R11 | Daily and monthly revenue queries | Proposal DQL | `v_station_daily_revenue`, report page | |
-| R12 | Busiest hours of stations | Proposal DQL | `v_station_hourly_load`, heatmap | |
-| R13 | Free chargers compatible with a vehicle | Proposal DQL | `fn_available_chargers`, Find-charger page | |
-| R14 | Late maintenance tasks | Proposal DQL | `v_overdue_maintenance` | |
-| R15 | **RBAC with admin and staff roles** | **Feedback** | `users.role`, `st.navigation`, `require_role`, `08_roles_grants.sql`, `09_rls.sql` | |
-| R16 | **Search / filtering with SQL** | **Feedback** | `backend/queries/*` builders, filter panels on 8 screens | |
-| R17 | Streamlit GUI | Proposal tech | `app/` | |
+| R1 | Main tables Customer, Vehicle, Charger, Session, Reservation | Proposal DDL | `02_tables.sql` | `db/02_tables.sql` |
+| R2 | Solar_Panel, Battery_Storage tables | Proposal DDL | `02_tables.sql` + log tables | `db/02_tables.sql`, `app/pages/shared/energy.py` |
+| R3 | ALTER TABLE during development | Proposal DDL | `03_alter.sql` | `db/03_alter.sql` |
+| R4 | Monthly revenue view | Proposal DDL | `v_monthly_customer_revenue`, `v_station_monthly_revenue` | `db/05_views.sql` |
+| R5 | Index on session dates | Proposal DDL | `idx_sessions_start_time` + EXPLAIN evidence | `db/04_indexes.sql`, `app/pages/admin/overview.py` |
+| R6 | Insert users, vehicles, reservations | Proposal DML | services + GUI forms | `backend/services/{auth,vehicle,reservation}_service.py` |
+| R7 | Update duration, kWh, cost when session finishes | Proposal DML | `sp_finish_session` | `db/06_functions_procedures.sql`, `session_service.py` |
+| R8 | Trigger creates invoice | Proposal DML | `trg_create_invoice` | `db/07_triggers.sql` |
+| R9 | Stored procedure calculates cost | Proposal DML | `calculate_session_cost` | `db/06_functions_procedures.sql` |
+| R10 | Transaction for balance deduction | Proposal DML | `fn_pay_session` (+ `FOR UPDATE`) | `db/06_functions_procedures.sql`, `payment_service.py` |
+| R11 | Daily and monthly revenue queries | Proposal DQL | `v_station_daily_revenue`, report page | `backend/queries/report_queries.py`, `overview.py` |
+| R12 | Busiest hours of stations | Proposal DQL | `v_station_hourly_load`, heatmap | `db/05_views.sql`, `overview.py` |
+| R13 | Free chargers compatible with a vehicle | Proposal DQL | `fn_available_chargers`, Find-charger page | `db/06_functions_procedures.sql`, `portal.py` |
+| R14 | Late maintenance tasks | Proposal DQL | `v_overdue_maintenance` | `db/05_views.sql`, `maintenance.py` |
+| R15 | **RBAC with admin and staff roles** | **Feedback** | `users.role`, `st.navigation`, `require_role`, `08_roles_grants.sql`, `09_rls.sql` | `db/08_roles_grants.sql`, `db/09_rls.sql`, `app/main.py` |
+| R16 | **Search / filtering with SQL** | **Feedback** | `backend/queries/*` builders, filter panels on 8 screens | `backend/queries/builder.py`, `backend/services/*.py` |
+| R17 | Streamlit GUI | Proposal tech | `app/` | `app/main.py`, `app/pages/**` |
 
 ---
 

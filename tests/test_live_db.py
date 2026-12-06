@@ -6,7 +6,7 @@ import os
 import psycopg
 import pytest
 
-from backend.db import get_user_connection
+from backend.db import get_owner_connection, get_user_connection
 from backend.models import ChargerStatus, ConnectorType, Role
 from backend.services import (
     auth_service,
@@ -73,87 +73,95 @@ def test_reservation_gist_overlap_rejected_and_session_two_step_flow():
     unique_email = f"e2e_{int(datetime.now().timestamp())}@evtest.local"
     cust = auth_service.register_customer("E2E Customer", unique_email, "5550001122", "Pass12345!")
 
-    # Duplicate email registration must raise ValueError (K1 fix)
-    with pytest.raises(ValueError, match="already exists"):
-        auth_service.register_customer("Attacker", unique_email, None, "Pass12345!")
+    try:
+        # Duplicate email registration must raise ValueError (K1 fix)
+        with pytest.raises(ValueError, match="already exists"):
+            auth_service.register_customer("Attacker", unique_email, None, "Pass12345!")
 
-    payment_service.top_up_balance(cust, amount=150.0, note="Initial test deposit")
+        payment_service.top_up_balance(cust, amount=150.0, note="Initial test deposit")
 
-    plate = f"06 TST {int(datetime.now().timestamp()) % 10000}"
-    vid = vehicle_service.add_vehicle(
-        cust,
-        license_plate=plate,
-        model="Togg T10X",
-        battery_capacity_kwh=88.5,
-        connector_type=ConnectorType.CCS2,
-    )
+        plate = f"06 TST {int(datetime.now().timestamp()) % 10000}"
+        vid = vehicle_service.add_vehicle(
+            cust,
+            license_plate=plate,
+            model="Togg T10X",
+            battery_capacity_kwh=88.5,
+            connector_type=ConnectorType.CCS2,
+        )
 
-    # Find free compatible chargers for a future window
-    slot_start = datetime.now(timezone.utc) + timedelta(days=10)
-    slot_end = slot_start + timedelta(hours=1)
-    avail = charger_service.find_available_chargers(
-        cust, vehicle_id=vid, start_time=slot_start, end_time=slot_end
-    )
-    assert len(avail) >= 1
-    ch_id = int(avail[0]["charger_id"])
+        # Find free compatible chargers for a future window
+        slot_start = datetime.now(timezone.utc) + timedelta(days=10)
+        slot_end = slot_start + timedelta(hours=1)
+        avail = charger_service.find_available_chargers(
+            cust, vehicle_id=vid, start_time=slot_start, end_time=slot_end
+        )
+        assert len(avail) >= 1
+        ch_id = int(avail[0]["charger_id"])
 
-    # Book reservation #1 -> succeeds
-    r1 = reservation_service.create_reservation(
-        cust,
-        vehicle_id=vid,
-        charger_id=ch_id,
-        reserved_start=slot_start,
-        reserved_end=slot_end,
-    )
-    assert r1 > 0
-
-    # Overlapping reservation on same charger -> rejected by GiST EXCLUDE constraint!
-    with pytest.raises(ValueError, match="overlaps"):
-        reservation_service.create_reservation(
+        # Book reservation #1 -> succeeds
+        r1 = reservation_service.create_reservation(
             cust,
             vehicle_id=vid,
             charger_id=ch_id,
-            reserved_start=slot_start + timedelta(minutes=30),
-            reserved_end=slot_end + timedelta(minutes=30),
+            reserved_start=slot_start,
+            reserved_end=slot_end,
         )
+        assert r1 > 0
 
-    reservation_service.cancel_reservation(cust, r1)
+        # Overlapping reservation on same charger -> rejected by GiST EXCLUDE constraint!
+        with pytest.raises(ValueError, match="overlaps"):
+            reservation_service.create_reservation(
+                cust,
+                vehicle_id=vid,
+                charger_id=ch_id,
+                reserved_start=slot_start + timedelta(minutes=30),
+                reserved_end=slot_end + timedelta(minutes=30),
+            )
 
-    # Pick an currently AVAILABLE CCS2 charger and run full start -> finish -> FAILED -> top-up -> PAID flow
-    now_utc = datetime.now(timezone.utc)
-    avail_now = charger_service.find_available_chargers(
-        cust,
-        vehicle_id=vid,
-        start_time=now_utc,
-        end_time=now_utc + timedelta(minutes=45),
-    )
-    live_ch_id = int(avail_now[0]["charger_id"])
+        reservation_service.cancel_reservation(cust, r1)
 
-    sid = session_service.start_session(cust, vehicle_id=vid, charger_id=live_ch_id)
+        # Pick a currently AVAILABLE CCS2 charger and run full start -> finish -> FAILED -> top-up -> PAID flow
+        now_utc = datetime.now(timezone.utc)
+        avail_now = charger_service.find_available_chargers(
+            cust,
+            vehicle_id=vid,
+            start_time=now_utc,
+            end_time=now_utc + timedelta(minutes=45),
+        )
+        live_ch_id = int(avail_now[0]["charger_id"])
 
-    # Charger status must have flipped to OCCUPIED via trigger
-    board = {int(r["charger_id"]): r["status"] for r in charger_service.get_status_board(admin)}
-    assert board[live_ch_id] == ChargerStatus.OCCUPIED.value
+        sid = session_service.start_session(cust, vehicle_id=vid, charger_id=live_ch_id)
 
-    # Finish with 40 kWh (~350 TRY > 150 TRY balance) -> closes session, creates invoice, returns False (FAILED)
-    paid_first = payment_service.finish_and_pay_session(cust, sid, energy_kwh=40.0, solar_battery_kwh=10.0)
-    assert paid_first is False
+        # Charger status must have flipped to OCCUPIED via trigger
+        board = {int(r["charger_id"]): r["status"] for r in charger_service.get_status_board(admin)}
+        assert board[live_ch_id] == ChargerStatus.OCCUPIED.value
 
-    # Charger returned to AVAILABLE, invoice exists, session is FAILED (not rolled back!)
-    board_after = {int(r["charger_id"]): r["status"] for r in charger_service.get_status_board(admin)}
-    assert board_after[live_ch_id] == ChargerStatus.AVAILABLE.value
+        # Finish with 40 kWh (~350 TRY > 150 TRY balance) -> closes session, creates invoice, returns False (FAILED)
+        paid_first = payment_service.finish_and_pay_session(cust, sid, energy_kwh=40.0, solar_battery_kwh=10.0)
+        assert paid_first is False
 
-    invs = payment_service.search_invoices(cust)
-    assert any(int(i["session_id"]) == sid for i in invs.rows)
+        # Charger returned to AVAILABLE, invoice exists, session is FAILED (not rolled back!)
+        board_after = {int(r["charger_id"]): r["status"] for r in charger_service.get_status_board(admin)}
+        assert board_after[live_ch_id] == ChargerStatus.AVAILABLE.value
 
-    # Top up 500 TRY and settle the failed session -> PAID!
-    payment_service.top_up_balance(cust, amount=500.0)
-    assert payment_service.pay_session(cust, sid) is True
+        invs = payment_service.search_invoices(cust)
+        assert any(int(i["session_id"]) == sid for i in invs.rows)
 
-    # Verify Admin EXPLAIN ANALYZE works
-    plan = report_queries.explain_session_date_index(
-        admin,
-        start_dt=now_utc - timedelta(days=30),
-        end_dt=now_utc + timedelta(days=1),
-    )
-    assert "Execution Time" in plan
+        # Top up 500 TRY and settle the failed session -> PAID!
+        payment_service.top_up_balance(cust, amount=500.0)
+        assert payment_service.pay_session(cust, sid) is True
+
+        # Verify Admin EXPLAIN ANALYZE works
+        plan = report_queries.explain_session_date_index(
+            admin,
+            start_dt=now_utc - timedelta(days=30),
+            end_dt=now_utc + timedelta(days=1),
+        )
+        assert "Execution Time" in plan
+    finally:
+        with get_owner_connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM invoices WHERE customer_id = %s", (cust.user_id,))
+                    cur.execute("DELETE FROM sessions WHERE customer_id = %s", (cust.user_id,))
+                    cur.execute("DELETE FROM users WHERE user_id = %s", (cust.user_id,))

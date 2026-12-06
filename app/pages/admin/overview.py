@@ -5,7 +5,6 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from app import demo_data
 from app.auth_guard import require_page_role
 from backend.models import Role
 from backend.queries import report_queries
@@ -28,12 +27,7 @@ st.caption(
     "Admin-only analytics powered by PostgreSQL views (`v_station_daily_revenue`, `v_station_monthly_revenue`, `v_station_hourly_load`, `v_monthly_customer_revenue`, `v_overdue_maintenance`)."
 )
 
-if user.is_demo:
-    st.warning("Running in Demo Stub Mode. Connect PostgreSQL and sign in with `admin@ev.local` for live SQL data.")
-    stations = demo_data.DEMO_STATIONS
-else:
-    stations = station_service.list_stations(user)
-
+stations = station_service.list_stations(user)
 station_options: dict[str, int | None] = {"All Stations": None}
 for s in stations:
     station_options[f"{s['name']} ({s['city']})"] = int(s["station_id"])
@@ -45,46 +39,28 @@ date_from = fc2.date_input("From Date", value=today - timedelta(days=30))
 date_to = fc3.date_input("To Date", value=today)
 selected_station_id = station_options[selected_station_label]
 
-if user.is_demo:
-    daily_rows = [
-        r
-        for r in demo_data.demo_daily_revenue()
-        if date_from <= r["revenue_date"] <= date_to
-        and (selected_station_id is None or r["station_id"] == selected_station_id)
-    ]
-    total_rev = sum(float(r["total_revenue"]) for r in daily_rows)
-    total_kwh = sum(float(r["total_kwh"]) for r in daily_rows)
-    ren_kwh = sum(float(r["renewable_kwh"]) for r in daily_rows)
-    paid_cnt = sum(int(r["session_count"]) for r in daily_rows)
-    overdue_rows = demo_data.demo_overdue_maintenance()
-    outstanding_rows = []
-    monthly_rows = []
-    top_customers = [
-        {"customer_id": 3, "full_name": "Ayşe Yılmaz", "email": "customer@ev.local", "total_sessions": 18, "total_kwh": 640.5, "total_revenue": 5604.38}
-    ]
-    hourly_rows = demo_data.demo_busiest_hours()
-else:
-    kpis = report_queries.get_admin_kpis(
-        user,
-        date_from=date_from,
-        date_to=date_to,
-        station_id=selected_station_id,
-    )
-    total_rev = float(kpis["total_revenue"])
-    total_kwh = float(kpis["total_kwh"])
-    ren_kwh = float(kpis["renewable_kwh"])
-    paid_cnt = kpis["paid_sessions"]
-    daily_rows = report_queries.get_daily_station_revenue(
-        user,
-        date_from=date_from,
-        date_to=date_to,
-        station_id=selected_station_id,
-    )
-    monthly_rows = report_queries.get_monthly_station_revenue(user, station_id=selected_station_id)
-    top_customers = report_queries.get_top_customers(user, limit=15)
-    hourly_rows = report_queries.get_busiest_hours(user, station_id=selected_station_id)
-    overdue_rows = report_queries.get_overdue_maintenance(user, station_id=selected_station_id)
-    outstanding_rows = payment_service.list_outstanding_sessions(user)
+kpis = report_queries.get_admin_kpis(
+    user,
+    date_from=date_from,
+    date_to=date_to,
+    station_id=selected_station_id,
+)
+total_rev = float(kpis["total_revenue"])
+total_kwh = float(kpis["total_kwh"])
+ren_kwh = float(kpis["renewable_kwh"])
+paid_cnt = kpis["paid_sessions"]
+
+daily_rows = report_queries.get_daily_station_revenue(
+    user,
+    date_from=date_from,
+    date_to=date_to,
+    station_id=selected_station_id,
+)
+monthly_rows = report_queries.get_monthly_station_revenue(user, station_id=selected_station_id)
+top_customers = report_queries.get_top_customers(user, limit=15)
+hourly_rows = report_queries.get_busiest_hours(user, station_id=selected_station_id)
+overdue_rows = report_queries.get_overdue_maintenance(user, station_id=selected_station_id)
+outstanding_rows = payment_service.list_outstanding_sessions(user)
 
 ren_pct = (ren_kwh / total_kwh * 100.0) if total_kwh > 0 else 0.0
 
@@ -130,8 +106,7 @@ with tab_rev:
 
     if monthly_rows:
         st.subheader("Monthly Station Summary (`v_station_monthly_revenue`)")
-        df_monthly = pd.DataFrame(monthly_rows)
-        st.dataframe(df_monthly, use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(monthly_rows), use_container_width=True, hide_index=True)
 
 with tab_hours:
     st.subheader("Station Peak Utilization by Day & Hour (`v_station_hourly_load`)")
@@ -183,7 +158,7 @@ with tab_explain:
     st.caption(
         "Demonstrates the B-Tree index on `sessions(start_time)` required by the project proposal."
     )
-    if st.button("Run EXPLAIN (ANALYZE, BUFFERS)", disabled=user.is_demo):
+    if st.button("Run EXPLAIN (ANALYZE, BUFFERS)"):
         start_dt = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
         end_dt = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
         plan_text = report_queries.explain_session_date_index(

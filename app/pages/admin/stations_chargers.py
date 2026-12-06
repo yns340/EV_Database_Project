@@ -4,7 +4,6 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from app import demo_data
 from app.auth_guard import require_page_role
 from app.components.filters import render_pagination, render_sql_preview
 from backend.models import ChargerStatus, ConnectorType, Role, StationStatus
@@ -15,7 +14,7 @@ user = require_page_role(Role.ADMIN)
 st.title("🔌 Stations & Chargers Management")
 st.caption("Admin-only station management, charger CRUD, tariff (`cost_per_kwh`) updates, and SQL search.")
 
-stations = demo_data.DEMO_STATIONS if user.is_demo else station_service.list_stations(user)
+stations = station_service.list_stations(user)
 station_map = {f"{s['name']} ({s['city']})": int(s["station_id"]) for s in stations}
 
 tab_chargers, tab_add_charger, tab_stations = st.tabs(
@@ -38,35 +37,30 @@ with tab_chargers:
             ["code", "power_kw", "cost_per_kwh", "next_maintenance_date"],
         )
         desc = c8.checkbox("Descending", value=False)
-        submitted = st.form_submit_button("Apply SQL Filter", type="primary")
-        if submitted:
+        if st.form_submit_button("Apply SQL Filter", type="primary"):
             st.session_state["adm_ch_page"] = 0
 
-    if user.is_demo:
-        rows = demo_data.DEMO_CHARGERS
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-    else:
-        offset = int(st.session_state.get("adm_ch_page", 0)) * 20
-        page = charger_service.search_chargers(
-            user,
-            station_id=station_map.get(st_choice),
-            connector_types=connectors or None,
-            statuses=statuses or None,
-            min_power_kw=min_kw if min_kw > 0 else None,
-            max_price_per_kwh=max_price if max_price > 0 else None,
-            search_text=keyword,
-            sort_by=sort_by,
-            descending=desc,
-            limit=20,
-            offset=offset,
-            include_sql=True,
-        )
-        rows = page.rows
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-        render_pagination("adm_ch", page.total_count, page_size=20)
-        render_sql_preview(page.rendered_sql, is_admin=True)
+    offset = int(st.session_state.get("adm_ch_page", 0)) * 20
+    page = charger_service.search_chargers(
+        user,
+        station_id=station_map.get(st_choice),
+        connector_types=connectors or None,
+        statuses=statuses or None,
+        min_power_kw=min_kw if min_kw > 0 else None,
+        max_price_per_kwh=max_price if max_price > 0 else None,
+        search_text=keyword,
+        sort_by=sort_by,
+        descending=desc,
+        limit=20,
+        offset=offset,
+        include_sql=True,
+    )
+    rows = page.rows
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    render_pagination("adm_ch", page.total_count, page_size=20)
+    render_sql_preview(page.rendered_sql, is_admin=True)
 
-    if rows and not user.is_demo:
+    if rows:
         st.divider()
         st.subheader("Update Charger Tariff & Specifications")
         by_label = {f"{r['code']} — {r['model']} ({r['cost_per_kwh']} TRY/kWh)": r for r in rows}
@@ -139,7 +133,7 @@ with tab_add_charger:
         interval_days = a7.number_input("Maintenance Interval (days)", min_value=7, value=90)
         next_maint = a8.date_input("Next Scheduled Maintenance", value=date.today() + timedelta(days=90))
 
-        if st.form_submit_button("Create Charger", type="primary", disabled=user.is_demo or not station_map):
+        if st.form_submit_button("Create Charger", type="primary", disabled=not station_map):
             try:
                 cid = charger_service.create_charger(
                     user,
@@ -170,7 +164,7 @@ with tab_stations:
         st_status = s3.selectbox("Status", [s.value for s in StationStatus])
         st_addr = st.text_input("Street Address")
 
-        if st.form_submit_button("Add Station", disabled=user.is_demo):
+        if st.form_submit_button("Add Station"):
             try:
                 sid = station_service.create_station(
                     user,

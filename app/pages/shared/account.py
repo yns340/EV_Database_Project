@@ -21,11 +21,8 @@ with st.form("change_pw_form"):
     submitted = st.form_submit_button("Update Password")
 
 if submitted:
-    if user.is_demo:
-        st.warning("Password changes are disabled in Demo Stub mode.")
-    else:
-        try:
-            auth_service.change_password(user, current_pw, new_pw)
-            st.success("Password updated.")
-        except (AuthenticationError, ValueError, Exception) as exc:
-            st.error(str(exc))
+    try:
+        auth_service.change_password(user, current_pw, new_pw)
+        st.success("Password updated.")
+    except (AuthenticationError, ValueError, Exception) as exc:
+        st.error(str(exc))

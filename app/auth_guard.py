@@ -1,37 +1,10 @@
 """Streamlit session-state authentication helpers and page-level RBAC guard."""
 
-from decimal import Decimal
 import streamlit as st
 
 from backend.models import CurrentUser, Role
 
 SESSION_USER_KEY = "current_user"
-
-DEMO_USERS: dict[Role, CurrentUser] = {
-    Role.ADMIN: CurrentUser(
-        user_id=1,
-        email="admin@ev.local",
-        full_name="Demo Admin",
-        role=Role.ADMIN,
-        is_demo=True,
-    ),
-    Role.STAFF: CurrentUser(
-        user_id=2,
-        email="staff@ev.local",
-        full_name="Demo Staff (Ankara Station)",
-        role=Role.STAFF,
-        station_id=1,
-        is_demo=True,
-    ),
-    Role.CUSTOMER: CurrentUser(
-        user_id=3,
-        email="customer@ev.local",
-        full_name="Demo Customer",
-        role=Role.CUSTOMER,
-        balance=Decimal("850.00"),
-        is_demo=True,
-    ),
-}
 
 
 def get_current_user() -> CurrentUser | None:

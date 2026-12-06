@@ -4,7 +4,6 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from app import demo_data
 from app.auth_guard import require_page_role
 from backend.models import Role
 from backend.services import energy_service, station_service
@@ -14,7 +13,7 @@ user = require_page_role(Role.ADMIN, Role.STAFF)
 st.title("☀️ Station Solar Generation & Battery Storage")
 st.caption("Renewable energy assets (`solar_panels`, `battery_storage`) and time-series logs (`solar_production_logs`, `battery_logs`).")
 
-stations = demo_data.DEMO_STATIONS if user.is_demo else station_service.list_stations(user)
+stations = station_service.list_stations(user)
 station_map: dict[str, int | None] = {"All Stations": None}
 for s in stations:
     station_map[f"{s['name']} ({s['city']})"] = int(s["station_id"])
@@ -22,16 +21,11 @@ for s in stations:
 picked_st_label = st.selectbox("Station Filter", list(station_map.keys()))
 picked_st_id = station_map[picked_st_label]
 
-if user.is_demo:
-    solar_rows, battery_rows = demo_data.demo_solar_and_battery_series()
-    panels = [{"panel_id": 1, "code": "ANK1-SOL01", "station_name": "Ankara - Söğütözü Hub", "capacity_kw": 80.0, "current_output_kw": 34.5, "status": "ACTIVE"}]
-    batteries = [{"battery_id": 1, "code": "ANK1-BAT01", "station_name": "Ankara - Söğütözü Hub", "capacity_kwh": 250.0, "current_charge_kwh": 170.0, "status": "DISCHARGING"}]
-else:
-    assets = energy_service.list_station_energy_assets(user, station_id=picked_st_id)
-    panels = assets["solar_panels"]
-    batteries = assets["batteries"]
-    solar_rows = energy_service.get_solar_series(user, station_id=picked_st_id)
-    battery_rows = energy_service.get_battery_series(user, station_id=picked_st_id)
+assets = energy_service.list_station_energy_assets(user, station_id=picked_st_id)
+panels = assets["solar_panels"]
+batteries = assets["batteries"]
+solar_rows = energy_service.get_solar_series(user, station_id=picked_st_id)
+battery_rows = energy_service.get_battery_series(user, station_id=picked_st_id)
 
 total_sol_cap = sum(float(p["capacity_kw"]) for p in panels)
 total_sol_out = sum(float(p["current_output_kw"]) for p in panels)
@@ -108,7 +102,7 @@ with tab_record:
             p_lbl = st.selectbox("Solar Panel", list(p_map.keys()) or ["None"])
             out_kw = st.number_input("Current Output (kW)", min_value=0.0, value=25.0, step=2.5)
             kwh = st.number_input("Interval Energy (kWh)", min_value=0.0, value=25.0, step=2.5)
-            if st.form_submit_button("Record Solar Telemetry", disabled=user.is_demo or not p_map):
+            if st.form_submit_button("Record Solar Telemetry", disabled=not p_map):
                 try:
                     energy_service.add_solar_reading(
                         user,
@@ -128,7 +122,7 @@ with tab_record:
             b_lbl = st.selectbox("Battery Unit", list(b_map.keys()) or ["None"])
             chg_kwh = st.number_input("Charge Level (kWh)", min_value=0.0, value=120.0, step=10.0)
             b_st = st.selectbox("Battery State", ["CHARGING", "DISCHARGING", "IDLE"])
-            if st.form_submit_button("Record Battery Telemetry", disabled=user.is_demo or not b_map):
+            if st.form_submit_button("Record Battery Telemetry", disabled=not b_map):
                 try:
                     energy_service.add_battery_reading(
                         user,

@@ -10,7 +10,6 @@ if str(PROJECT_ROOT) not in sys.path:
 import streamlit as st
 
 from app.auth_guard import (
-    DEMO_USERS,
     get_current_user,
     logout_user,
     set_current_user,
@@ -63,21 +62,6 @@ def render_login_page() -> None:
                 st.rerun()
             except (ValueError, DatabaseConfigError, Exception) as exc:
                 st.error(str(exc))
-
-    with st.expander("Developer UI Preview (Stub Roles before DB is connected)"):
-        st.caption(
-            "Use these stub roles during UI development while PostgreSQL or Schema v2 migrations are being set up."
-        )
-        c1, c2, c3 = st.columns(3)
-        if c1.button("Preview as ADMIN", use_container_width=True):
-            set_current_user(DEMO_USERS[Role.ADMIN])
-            st.rerun()
-        if c2.button("Preview as STAFF", use_container_width=True):
-            set_current_user(DEMO_USERS[Role.STAFF])
-            st.rerun()
-        if c3.button("Preview as CUSTOMER", use_container_width=True):
-            set_current_user(DEMO_USERS[Role.CUSTOMER])
-            st.rerun()
 
 
 def build_navigation_for_role(role: Role):
@@ -180,8 +164,7 @@ def main() -> None:
 
     with st.sidebar:
         st.markdown(f"**{user.full_name}**")
-        badge = f"`{user.role.value}`" + (" · `DEMO STUB`" if user.is_demo else "")
-        st.caption(f"{user.email}  \nRole: {badge}")
+        st.caption(f"{user.email}  \nRole: `{user.role.value}`")
         if user.role == Role.CUSTOMER:
             try:
                 live_bal = report_queries.get_customer_wallet_balance(user)

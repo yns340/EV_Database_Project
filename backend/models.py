@@ -77,7 +77,6 @@ class CurrentUser:
     is_active: bool = True
     station_id: int | None = None
     balance: Decimal | None = None
-    is_demo: bool = False
 
 
 @dataclass(frozen=True)
