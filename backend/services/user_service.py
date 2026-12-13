@@ -59,9 +59,9 @@ def search_users(
         """,
         from_clause="""
             users u
-            LEFT JOIN staff s     ON (s.staff_id = u.user_id)
-            LEFT JOIN stations st ON (st.station_id = s.station_id)
-            LEFT JOIN customers c ON (c.customer_id = u.user_id)
+            LEFT JOIN staff s     ON s.staff_id = u.user_id
+            LEFT JOIN stations st ON st.station_id = s.station_id
+            LEFT JOIN customers c ON c.customer_id = u.user_id
         """,
         where=wb,
         sortable_columns=USER_SORTABLE_COLUMNS,

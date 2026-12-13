@@ -55,11 +55,7 @@ CREATE TABLE IF NOT EXISTS chargers (
                           CHECK (status IN ('AVAILABLE', 'OCCUPIED', 'MAINTENANCE', 'OUT_OF_SERVICE')),
     last_maintenance_date DATE,
     next_maintenance_date DATE,
-    CHECK (
-        next_maintenance_date IS NULL
-        OR last_maintenance_date IS NULL
-        OR next_maintenance_date >= last_maintenance_date
-    )
+    CHECK (next_maintenance_date >= last_maintenance_date)
 );
 
 CREATE TABLE IF NOT EXISTS vehicles (
@@ -90,7 +86,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     session_id       BIGSERIAL PRIMARY KEY,
     reservation_id   BIGINT UNIQUE REFERENCES reservations(reservation_id) ON DELETE SET NULL,
     customer_id      BIGINT NOT NULL REFERENCES customers(customer_id),
-    vehicle_id       BIGINT NOT NULL REFERENCES vehicles(vehicle_id),
+    vehicle_id       BIGINT REFERENCES vehicles(vehicle_id) ON DELETE SET NULL,
     charger_id       BIGINT NOT NULL REFERENCES chargers(charger_id),
     start_time       TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     end_time         TIMESTAMPTZ,
@@ -100,7 +96,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     total_cost       NUMERIC(12, 2) CHECK (total_cost >= 0),
     payment_status   VARCHAR(20) NOT NULL DEFAULT 'PENDING'
                      CHECK (payment_status IN ('PENDING', 'PAID', 'FAILED')),
-    CHECK (end_time IS NULL OR end_time >= start_time)
+    CHECK (end_time >= start_time)
 );
 
 CREATE TABLE IF NOT EXISTS invoices (

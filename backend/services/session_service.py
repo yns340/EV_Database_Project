@@ -51,7 +51,7 @@ def search_sessions(
     wb.lt("s.start_time", date_to)
     wb.eq("ch.station_id", station_id)
     wb.eq("s.charger_id", charger_id)
-    wb.ilike_any(["u.full_name", "u.email", "v.license_plate"], customer_text)
+    wb.ilike_any(["u.full_name", "u.email", "COALESCE(v.license_plate, '')"], customer_text)
     wb.in_list("s.payment_status", payment_statuses)
     wb.gte("s.total_cost", min_cost)
     wb.lte("s.total_cost", max_cost)
@@ -64,7 +64,7 @@ def search_sessions(
             s.session_id,
             s.customer_id,
             u.full_name AS customer_name,
-            v.license_plate,
+            COALESCE(v.license_plate, 'Deleted Vehicle') AS license_plate,
             st.name AS station_name,
             ch.code AS charger_code,
             s.start_time,
@@ -78,10 +78,10 @@ def search_sessions(
         """,
         from_clause="""
             sessions s
-            JOIN users u     ON (u.user_id = s.customer_id)
-            JOIN vehicles v  ON (v.vehicle_id = s.vehicle_id)
-            JOIN chargers ch ON (ch.charger_id = s.charger_id)
-            JOIN stations st ON (st.station_id = ch.station_id)
+            JOIN users u          ON u.user_id = s.customer_id
+            LEFT JOIN vehicles v  ON v.vehicle_id = s.vehicle_id
+            JOIN chargers ch      ON ch.charger_id = s.charger_id
+            JOIN stations st      ON st.station_id = ch.station_id
         """,
         where=wb,
         sortable_columns=SESSION_SORTABLE_COLUMNS,
@@ -232,4 +232,4 @@ def finish_session(
             """,
             (energy_kwh, solar_battery_kwh, session_id),
         )
-        cur.execute("CALL calculate_session_cost(%s::BIGINT)", (session_id,))
+        cur.execute("CALL calculate_session_cost(CAST(%s AS BIGINT))", (session_id,))

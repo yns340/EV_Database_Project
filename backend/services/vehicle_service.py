@@ -94,6 +94,18 @@ def add_vehicle(
 def delete_vehicle(user: CurrentUser, vehicle_id: int) -> None:
     require_role(user, Role.ADMIN, Role.CUSTOMER)
     with user_transaction(user) as cur:
+        cur.execute(
+            """
+            SELECT COUNT(*) AS active_count
+            FROM sessions
+            WHERE vehicle_id = %s
+              AND end_time IS NULL
+            """,
+            (vehicle_id,),
+        )
+        if int(cur.fetchone()["active_count"]) > 0:
+            raise ValueError("Cannot delete a vehicle with an active charging session. Finish the session first.")
+
         if user.role == Role.CUSTOMER:
             cur.execute(
                 "DELETE FROM vehicles WHERE vehicle_id = %s AND customer_id = %s",
@@ -144,7 +156,7 @@ def search_customers(
             u.created_at,
             (SELECT COUNT(*) FROM vehicles v WHERE v.customer_id = c.customer_id) AS vehicle_count
         """,
-        from_clause="customers c JOIN users u ON (u.user_id = c.customer_id)",
+        from_clause="customers c JOIN users u ON u.user_id = c.customer_id",
         where=wb,
         sortable_columns=CUSTOMER_SORTABLE_COLUMNS,
         default_sort="full_name",

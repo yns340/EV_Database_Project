@@ -1,34 +1,32 @@
 -- ============================================================================
 -- 06_triggers.sql
--- Simple triggers for automatic invoice creation and charger status updates
--- (Project Proposal DML Trigger requirement)
+-- Triggers for automatic invoice creation and charger status updates
 -- ============================================================================
 
--- 1. Create or update invoice automatically when a session finishes
+-- 1. Automatically create or update invoice when a charging session finishes
 CREATE OR REPLACE FUNCTION fn_create_invoice_on_session_finish()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
     v_inv_no VARCHAR(30);
-    v_count  INTEGER;
+    v_exists INTEGER;
 BEGIN
     IF NEW.end_time IS NOT NULL AND NEW.total_cost IS NOT NULL THEN
         v_inv_no := 'INV-' || TO_CHAR(NEW.end_time, 'YYYY') || '-' || LPAD(CAST(NEW.session_id AS TEXT), 6, '0');
 
-        SELECT COUNT(*)
-        INTO   v_count
-        FROM   invoices
-        WHERE  session_id = NEW.session_id;
+        SELECT COUNT(*) INTO v_exists
+        FROM invoices
+        WHERE session_id = NEW.session_id;
 
-        IF v_count = 0 THEN
+        IF v_exists = 0 THEN
             INSERT INTO invoices (session_id, customer_id, amount, invoice_no, issued_at)
             VALUES (NEW.session_id, NEW.customer_id, NEW.total_cost, v_inv_no, NEW.end_time);
         ELSE
             UPDATE invoices
-            SET    amount    = NEW.total_cost,
-                   issued_at = CURRENT_TIMESTAMP
-            WHERE  session_id = NEW.session_id;
+            SET amount = NEW.total_cost,
+                issued_at = CURRENT_TIMESTAMP
+            WHERE session_id = NEW.session_id;
         END IF;
     END IF;
 
@@ -50,28 +48,22 @@ AS $$
 BEGIN
     IF TG_OP = 'INSERT' AND NEW.end_time IS NULL THEN
         UPDATE chargers
-        SET    status = 'OCCUPIED'
-        WHERE  charger_id = NEW.charger_id;
-
-        IF NEW.reservation_id IS NOT NULL THEN
-            UPDATE reservations
-            SET    status = 'COMPLETED'
-            WHERE  reservation_id = NEW.reservation_id
-            AND    status = 'CONFIRMED';
-        END IF;
+        SET status = 'OCCUPIED'
+        WHERE charger_id = NEW.charger_id;
 
     ELSIF TG_OP = 'UPDATE' AND OLD.end_time IS NULL AND NEW.end_time IS NOT NULL THEN
         UPDATE chargers
-        SET    status = 'AVAILABLE'
-        WHERE  charger_id = NEW.charger_id
-        AND    status = 'OCCUPIED';
+        SET status = 'AVAILABLE'
+        WHERE charger_id = NEW.charger_id
+          AND status = 'OCCUPIED';
+    END IF;
 
-        IF NEW.reservation_id IS NOT NULL THEN
-            UPDATE reservations
-            SET    status = 'COMPLETED'
-            WHERE  reservation_id = NEW.reservation_id
-            AND    status = 'CONFIRMED';
-        END IF;
+    -- Mark linked reservation as COMPLETED when session starts or finishes
+    IF NEW.reservation_id IS NOT NULL THEN
+        UPDATE reservations
+        SET status = 'COMPLETED'
+        WHERE reservation_id = NEW.reservation_id
+          AND status = 'CONFIRMED';
     END IF;
 
     RETURN NEW;
@@ -92,15 +84,15 @@ AS $$
 BEGIN
     IF NEW.status = 'IN_PROGRESS' THEN
         UPDATE chargers
-        SET    status = 'MAINTENANCE'
-        WHERE  charger_id = NEW.charger_id;
+        SET status = 'MAINTENANCE'
+        WHERE charger_id = NEW.charger_id;
 
-    ELSIF NEW.status = 'DONE' AND (TG_OP = 'INSERT' OR OLD.status <> 'DONE') THEN
+    ELSIF NEW.status = 'DONE' THEN
         UPDATE chargers
-        SET    status                = 'AVAILABLE',
-               last_maintenance_date = CURRENT_DATE,
-               next_maintenance_date = CURRENT_DATE + maintenance_interval_days
-        WHERE  charger_id = NEW.charger_id;
+        SET status = 'AVAILABLE',
+            last_maintenance_date = CURRENT_DATE,
+            next_maintenance_date = CURRENT_DATE + maintenance_interval_days
+        WHERE charger_id = NEW.charger_id;
     END IF;
 
     RETURN NEW;

@@ -151,6 +151,12 @@ def test_reservation_overlap_rejected_and_session_two_step_flow():
         payment_service.top_up_balance(cust, amount=500.0)
         assert payment_service.pay_session(cust, sid) is True
 
+        # Deleting a vehicle with completed sessions must succeed (ON DELETE SET NULL) while keeping session history
+        vehicle_service.delete_vehicle(cust, vid)
+        assert all(int(v["vehicle_id"]) != vid for v in vehicle_service.list_vehicles(cust))
+        cust_sessions = session_service.search_sessions(cust, limit=20)
+        assert any(int(s["session_id"]) == sid and s["license_plate"] == "Deleted Vehicle" for s in cust_sessions.rows)
+
         # Verify Admin Data Dictionary query returns tables, views, constraints, and indexes
         dd = report_queries.get_data_dictionary(admin)
         assert len(dd["tables"]) >= 14

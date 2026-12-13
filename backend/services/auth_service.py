@@ -33,10 +33,10 @@ def login(email: str, plain_password: str) -> CurrentUser:
                            u.is_active,
                            s.station_id,
                            c.balance
-                    FROM   users u
-                    LEFT JOIN staff s     ON (s.staff_id = u.user_id)
-                    LEFT JOIN customers c ON (c.customer_id = u.user_id)
-                    WHERE  LOWER(u.email) = %s
+                    FROM users u
+                    LEFT JOIN staff s     ON s.staff_id = u.user_id
+                    LEFT JOIN customers c ON c.customer_id = u.user_id
+                    WHERE LOWER(u.email) = %s
                     """,
                     (normalized_email,),
                 )

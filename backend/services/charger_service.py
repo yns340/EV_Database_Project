@@ -71,7 +71,7 @@ def search_chargers(
             ch.last_maintenance_date,
             ch.next_maintenance_date
         """,
-        from_clause="chargers ch JOIN stations st ON (st.station_id = ch.station_id)",
+        from_clause="chargers ch JOIN stations st ON st.station_id = ch.station_id",
         where=wb,
         sortable_columns=CHARGER_SORTABLE_COLUMNS,
         default_sort="code",
@@ -167,8 +167,8 @@ def find_available_chargers(
                    ch.power_kw,
                    ch.cost_per_kwh,
                    ch.status
-            FROM   chargers ch
-            JOIN   stations st ON (st.station_id = ch.station_id)
+            FROM chargers ch
+            JOIN stations st ON st.station_id = ch.station_id
             {where_sql}
             ORDER BY ch.cost_per_kwh ASC, ch.power_kw DESC
             """,

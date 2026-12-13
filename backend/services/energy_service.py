@@ -20,9 +20,9 @@ def list_station_energy_assets(
             cur.execute(
                 """
                 SELECT sp.*, st.name AS station_name, st.city
-                FROM   solar_panels sp
-                JOIN   stations st ON (st.station_id = sp.station_id)
-                WHERE  sp.station_id = %s
+                FROM solar_panels sp
+                JOIN stations st ON st.station_id = sp.station_id
+                WHERE sp.station_id = %s
                 ORDER BY sp.code ASC
                 """,
                 (station_id,),
@@ -32,9 +32,9 @@ def list_station_energy_assets(
             cur.execute(
                 """
                 SELECT bs.*, st.name AS station_name, st.city
-                FROM   battery_storage bs
-                JOIN   stations st ON (st.station_id = bs.station_id)
-                WHERE  bs.station_id = %s
+                FROM battery_storage bs
+                JOIN stations st ON st.station_id = bs.station_id
+                WHERE bs.station_id = %s
                 ORDER BY bs.code ASC
                 """,
                 (station_id,),
@@ -44,8 +44,8 @@ def list_station_energy_assets(
             cur.execute(
                 """
                 SELECT sp.*, st.name AS station_name, st.city
-                FROM   solar_panels sp
-                JOIN   stations st ON (st.station_id = sp.station_id)
+                FROM solar_panels sp
+                JOIN stations st ON st.station_id = sp.station_id
                 ORDER BY st.name ASC, sp.code ASC
                 """
             )
@@ -54,8 +54,8 @@ def list_station_energy_assets(
             cur.execute(
                 """
                 SELECT bs.*, st.name AS station_name, st.city
-                FROM   battery_storage bs
-                JOIN   stations st ON (st.station_id = bs.station_id)
+                FROM battery_storage bs
+                JOIN stations st ON st.station_id = bs.station_id
                 ORDER BY st.name ASC, bs.code ASC
                 """
             )
@@ -89,9 +89,9 @@ def get_solar_series(
                    sp.code AS panel_code,
                    spl.output_kw,
                    spl.energy_kwh
-            FROM   solar_production_logs spl
-            JOIN   solar_panels sp ON (sp.panel_id = spl.panel_id)
-            JOIN   stations st     ON (st.station_id = sp.station_id)
+            FROM solar_production_logs spl
+            JOIN solar_panels sp ON sp.panel_id = spl.panel_id
+            JOIN stations st     ON st.station_id = sp.station_id
             {where_sql}
             ORDER BY spl.recorded_at ASC
             """,
@@ -126,9 +126,9 @@ def get_battery_series(
                    bs.capacity_kwh,
                    bl.charge_level_kwh,
                    bl.status
-            FROM   battery_logs bl
-            JOIN   battery_storage bs ON (bs.battery_id = bl.battery_id)
-            JOIN   stations st        ON (st.station_id = bs.station_id)
+            FROM battery_logs bl
+            JOIN battery_storage bs ON bs.battery_id = bl.battery_id
+            JOIN stations st        ON st.station_id = bs.station_id
             {where_sql}
             ORDER BY bl.recorded_at ASC
             """,

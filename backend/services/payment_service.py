@@ -200,7 +200,7 @@ def search_wallet_transactions(
             bt.note,
             bt.created_at
         """,
-        from_clause="balance_transactions bt JOIN users u ON (u.user_id = bt.customer_id)",
+        from_clause="balance_transactions bt JOIN users u ON u.user_id = bt.customer_id",
         where=wb,
         sortable_columns=WALLET_SORTABLE_COLUMNS,
         default_sort="created_at",
@@ -251,8 +251,8 @@ def search_invoices(
         """,
         from_clause="""
             invoices inv
-            JOIN sessions s ON (s.session_id = inv.session_id)
-            JOIN users u    ON (u.user_id = inv.customer_id)
+            JOIN sessions s ON s.session_id = inv.session_id
+            JOIN users u    ON u.user_id = inv.customer_id
         """,
         where=wb,
         sortable_columns=INVOICE_SORTABLE_COLUMNS,

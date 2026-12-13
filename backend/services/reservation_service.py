@@ -61,10 +61,10 @@ def search_reservations(
         """,
         from_clause="""
             reservations r
-            JOIN users u     ON (u.user_id = r.customer_id)
-            JOIN vehicles v  ON (v.vehicle_id = r.vehicle_id)
-            JOIN chargers ch ON (ch.charger_id = r.charger_id)
-            JOIN stations st ON (st.station_id = ch.station_id)
+            JOIN users u     ON u.user_id = r.customer_id
+            JOIN vehicles v  ON v.vehicle_id = r.vehicle_id
+            JOIN chargers ch ON ch.charger_id = r.charger_id
+            JOIN stations st ON st.station_id = ch.station_id
         """,
         where=wb,
         sortable_columns=RESERVATION_SORTABLE_COLUMNS,

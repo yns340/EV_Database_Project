@@ -73,9 +73,9 @@ def search_tasks(
         """,
         from_clause="""
             maintenance_tasks mt
-            JOIN chargers ch   ON (ch.charger_id = mt.charger_id)
-            JOIN stations st   ON (st.station_id = ch.station_id)
-            LEFT JOIN users su ON (su.user_id = mt.assigned_staff_id)
+            JOIN chargers ch   ON ch.charger_id = mt.charger_id
+            JOIN stations st   ON st.station_id = ch.station_id
+            LEFT JOIN users su ON su.user_id = mt.assigned_staff_id
         """,
         where=wb,
         sortable_columns=MAINTENANCE_SORTABLE_COLUMNS,
@@ -162,7 +162,7 @@ def update_task_status(
                 """
                 UPDATE maintenance_tasks
                 SET status = %s,
-                    started_at = COALESCE(started_at, NOW()),
+                    started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
                     description = %s
                 WHERE task_id = %s
                 """,
@@ -173,8 +173,8 @@ def update_task_status(
                 """
                 UPDATE maintenance_tasks
                 SET status = %s,
-                    started_at = COALESCE(started_at, NOW()),
-                    completed_at = NOW(),
+                    started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+                    completed_at = CURRENT_TIMESTAMP,
                     description = %s
                 WHERE task_id = %s
                 """,

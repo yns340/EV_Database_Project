@@ -218,17 +218,13 @@ def get_data_dictionary(user: CurrentUser) -> dict[str, list[dict[str, Any]]]:
     with user_transaction(user) as cur:
         cur.execute(
             """
-            SELECT t.table_name,
-                   t.table_type,
-                   COALESCE(pg_catalog.obj_description(c.oid), '') AS table_comment
-            FROM   information_schema.tables t
-            LEFT JOIN pg_catalog.pg_class c
-                   ON (c.relname = t.table_name)
-            LEFT JOIN pg_catalog.pg_namespace n
-                   ON (n.oid = c.relnamespace AND n.nspname = 'public')
-            WHERE  t.table_schema = 'public'
-            AND    t.table_type = 'BASE TABLE'
-            ORDER BY t.table_name ASC
+            SELECT table_name,
+                   table_type,
+                   COALESCE(obj_description(('public.' || table_name)::regclass, 'pg_class'), '') AS table_comment
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_type = 'BASE TABLE'
+            ORDER BY table_name ASC
             """
         )
         tables = [dict(r) for r in cur.fetchall()]
@@ -236,8 +232,8 @@ def get_data_dictionary(user: CurrentUser) -> dict[str, list[dict[str, Any]]]:
         cur.execute(
             """
             SELECT table_name AS view_name
-            FROM   information_schema.views
-            WHERE  table_schema = 'public'
+            FROM information_schema.views
+            WHERE table_schema = 'public'
             ORDER BY table_name ASC
             """
         )
@@ -248,9 +244,9 @@ def get_data_dictionary(user: CurrentUser) -> dict[str, list[dict[str, Any]]]:
             SELECT table_name,
                    constraint_name,
                    constraint_type
-            FROM   information_schema.table_constraints
-            WHERE  table_schema = 'public'
-            AND    constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE', 'CHECK')
+            FROM information_schema.table_constraints
+            WHERE table_schema = 'public'
+              AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE', 'CHECK')
             ORDER BY table_name ASC, constraint_type ASC, constraint_name ASC
             """
         )
@@ -260,9 +256,9 @@ def get_data_dictionary(user: CurrentUser) -> dict[str, list[dict[str, Any]]]:
             """
             SELECT tablename AS table_name,
                    indexname AS index_name,
-                   indexdef  AS index_definition
-            FROM   pg_indexes
-            WHERE  schemaname = 'public'
+                   indexdef AS index_definition
+            FROM pg_indexes
+            WHERE schemaname = 'public'
             ORDER BY tablename ASC, indexname ASC
             """
         )
@@ -287,3 +283,46 @@ def get_customer_wallet_balance(user: CurrentUser) -> Decimal | None:
         )
         row = cur.fetchone()
         return Decimal(row["balance"]) if row else user.balance
+
+
+def get_customer_summary(user: CurrentUser) -> dict[str, Any]:
+    """Return personal charging energy, session count, CO2 savings, and upcoming reservation count."""
+    require_role(user, Role.CUSTOMER)
+    with user_transaction(user) as cur:
+        cur.execute(
+            """
+            SELECT COUNT(session_id) AS completed_sessions,
+                   COALESCE(SUM(energy_kwh), 0) AS total_kwh,
+                   COALESCE(SUM(solar_battery_kwh), 0) AS renewable_kwh
+            FROM sessions
+            WHERE customer_id = %s
+              AND end_time IS NOT NULL
+            """,
+            (user.user_id,),
+        )
+        sess = dict(cur.fetchone())
+
+        cur.execute(
+            """
+            SELECT COUNT(*) AS upcoming_reservations
+            FROM reservations
+            WHERE customer_id = %s
+              AND status = 'CONFIRMED'
+              AND reserved_end > CURRENT_TIMESTAMP
+            """,
+            (user.user_id,),
+        )
+        upcoming = int(cur.fetchone()["upcoming_reservations"])
+
+    total_kwh = float(sess["total_kwh"])
+    renewable_kwh = float(sess["renewable_kwh"])
+    # Approximate tailpipe CO2 avoided compared to an average petrol car (~0.42 kg CO2 / kWh)
+    co2_saved_kg = round(total_kwh * 0.42, 1)
+
+    return {
+        "completed_sessions": int(sess["completed_sessions"]),
+        "total_kwh": total_kwh,
+        "renewable_kwh": renewable_kwh,
+        "co2_saved_kg": co2_saved_kg,
+        "upcoming_reservations": upcoming,
+    }
