@@ -1,4 +1,4 @@
-"""PostgreSQL connection management with DB-role switching and RLS context."""
+"""PostgreSQL connection management with database-role switching (Lecture 8 RBAC)."""
 
 from contextlib import contextmanager
 import os
@@ -51,7 +51,7 @@ def get_owner_connection() -> psycopg.Connection:
 
 
 def get_auth_connection() -> psycopg.Connection:
-    """Connect with the minimal login/registration role (`ev_app_auth` or owner fallback)."""
+    """Connect with the authentication role (`ev_app_auth` or owner fallback)."""
     if use_role_accounts():
         user = _require_env("DB_AUTH_USER")
         password = _require_env("DB_AUTH_PASSWORD")
@@ -75,7 +75,7 @@ _ROLE_ENV_MAP: dict[Role, tuple[str, str]] = {
 
 
 def get_user_connection(user: CurrentUser) -> psycopg.Connection:
-    """Connect using the PostgreSQL login role matching `user.role` (decision D-02)."""
+    """Connect using the PostgreSQL login role matching `user.role`."""
     if use_role_accounts():
         user_env, pw_env = _ROLE_ENV_MAP[user.role]
         db_user = _require_env(user_env)
@@ -94,13 +94,8 @@ def get_user_connection(user: CurrentUser) -> psycopg.Connection:
 
 @contextmanager
 def user_transaction(user: CurrentUser) -> Iterator[psycopg.Cursor]:
-    """Open a transaction for `user` and set `app.current_user_id` / `app.current_user_role` for RLS."""
+    """Open a database transaction (`BEGIN` ... `COMMIT` / `ROLLBACK`) for `user`."""
     with get_user_connection(user) as conn:
         with conn.transaction():
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT set_config('app.current_user_id', %s, true), "
-                    "set_config('app.current_user_role', %s, true)",
-                    (str(user.user_id), user.role.value),
-                )
                 yield cur

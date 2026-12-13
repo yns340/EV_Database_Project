@@ -157,7 +157,7 @@ with tab_sessions_sql:
         d_from = f1.date_input("Start From", value=date.today() - timedelta(days=30))
         d_to = f2.date_input("Start Until", value=date.today())
         st_f = f3.selectbox("Station", list(station_map.keys()), key="sess_st")
-        cust_q = f4.text_input("Customer / Email / Plate (`ILIKE`)")
+        cust_q = f4.text_input("Customer / Email / Plate (`LIKE`)")
 
         f5, f6, f7, f8 = st.columns(4)
         pay_st = f5.multiselect("Payment Status", [p.value for p in PaymentStatus])
@@ -194,7 +194,7 @@ with tab_desk:
     with c_res:
         st.subheader("Reservations (SQL Search)")
         with st.form("ops_res_filter"):
-            rq = st.text_input("Customer / Plate (`ILIKE`)")
+            rq = st.text_input("Customer / Plate (`LIKE`)")
             rst = st.multiselect(
                 "Status",
                 [s.value for s in ReservationStatus],
@@ -217,7 +217,7 @@ with tab_desk:
     with c_cust:
         st.subheader("Customer Wallet Desk & Failed Payments")
         with st.form("ops_cust_search"):
-            cq = st.text_input("Name / Email / Phone (`ILIKE`)")
+            cq = st.text_input("Name / Email / Phone (`LIKE`)")
             failed_only = st.checkbox("Only customers with unpaid (`FAILED`) sessions")
             st.form_submit_button("Search Customers")
 

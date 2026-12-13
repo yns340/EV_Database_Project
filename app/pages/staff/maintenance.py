@@ -47,7 +47,7 @@ with rendered_tabs[1]:
         st_f = c1.selectbox("Station", list(station_map.keys()), key="mt_st")
         statuses = c2.multiselect("Status", [s.value for s in MaintenanceStatus])
         types = c3.multiselect("Task Type", [t.value for t in MaintenanceType])
-        q_txt = c4.text_input("Charger Code / Description (`ILIKE`)")
+        q_txt = c4.text_input("Charger Code / Description (`LIKE`)")
 
         c5, c6 = st.columns(2)
         overdue_only = c5.checkbox("Overdue Only", value=False)

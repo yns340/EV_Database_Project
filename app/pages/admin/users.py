@@ -24,7 +24,7 @@ tab_search, tab_create = st.tabs(["Search Users & Manage Status", "Create Staff 
 with tab_search:
     with st.form("user_search_form"):
         c1, c2, c3, c4 = st.columns(4)
-        q_text = c1.text_input("Name or Email (`ILIKE`)")
+        q_text = c1.text_input("Name or Email (`LIKE`)")
         role_opt = c2.selectbox("Role", ["ALL", Role.ADMIN.value, Role.STAFF.value, Role.CUSTOMER.value])
         status_opt = c3.selectbox("Account Status", ["ALL", "ACTIVE", "DEACTIVATED"])
         sort_by = c4.selectbox("Sort By", ["created_at", "full_name", "email", "role"])

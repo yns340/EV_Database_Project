@@ -1,93 +1,98 @@
-"""Dynamic, SQL-injection-safe WHERE / ORDER BY / pagination builder (Decision D-08)."""
+"""Standard parameterized SQL WHERE / ORDER BY / pagination builder.
 
+Uses plain SQL constructs taught in CENG454 Lectures 3, 4, and 7:
+`WHERE`, `AND`, `OR`, `IN (...)`, `UPPER(col) LIKE UPPER(%s) ESCAPE '\\'`,
+`SELECT COUNT(*)`, and `ORDER BY ... ASC / DESC`.
+"""
+
+from dataclasses import dataclass
 from typing import Any, Sequence
 
 import psycopg
-from psycopg import sql
 
 from backend.models import PageResult
 
 
+@dataclass(frozen=True)
+class PaginatedSQL:
+    count_sql: str
+    data_sql: str
+    count_params: list[Any]
+    data_params: list[Any]
+
+
 class WhereBuilder:
-    """Collects constant SQL predicates and named parameters for dynamic filtering."""
+    """Collects parameterized SQL WHERE conditions using standard `%s` placeholders."""
 
     def __init__(self) -> None:
-        self._clauses: list[sql.Composable] = []
-        self._params: dict[str, Any] = {}
-        self._counter = 0
+        self._clauses: list[str] = []
+        self._params: list[Any] = []
 
-    def _next_param(self, prefix: str = "p") -> str:
-        self._counter += 1
-        return f"{prefix}_{self._counter}"
-
-    def add_raw(self, clause_template: str, **named_params: Any) -> "WhereBuilder":
-        """Append a static SQL predicate string with `%(name)s` placeholders."""
-        self._clauses.append(sql.SQL(clause_template))
-        self._params.update(named_params)
+    def add_raw(self, clause_sql: str, *params: Any) -> "WhereBuilder":
+        self._clauses.append(clause_sql)
+        self._params.extend(params)
         return self
 
     def eq(self, column_expr: str, value: Any | None) -> "WhereBuilder":
         if value is None or value == "":
             return self
-        key = self._next_param("eq")
-        self._clauses.append(sql.SQL(f"{column_expr} = %({key})s"))
-        self._params[key] = value
+        self._clauses.append(f"{column_expr} = %s")
+        self._params.append(value)
         return self
 
     def gte(self, column_expr: str, value: Any | None) -> "WhereBuilder":
         if value is None:
             return self
-        key = self._next_param("gte")
-        self._clauses.append(sql.SQL(f"{column_expr} >= %({key})s"))
-        self._params[key] = value
+        self._clauses.append(f"{column_expr} >= %s")
+        self._params.append(value)
         return self
 
     def lt(self, column_expr: str, value: Any | None) -> "WhereBuilder":
         if value is None:
             return self
-        key = self._next_param("lt")
-        self._clauses.append(sql.SQL(f"{column_expr} < %({key})s"))
-        self._params[key] = value
+        self._clauses.append(f"{column_expr} < %s")
+        self._params.append(value)
         return self
 
     def lte(self, column_expr: str, value: Any | None) -> "WhereBuilder":
         if value is None:
             return self
-        key = self._next_param("lte")
-        self._clauses.append(sql.SQL(f"{column_expr} <= %({key})s"))
-        self._params[key] = value
+        self._clauses.append(f"{column_expr} <= %s")
+        self._params.append(value)
         return self
 
     def in_list(self, column_expr: str, values: Sequence[Any] | None) -> "WhereBuilder":
         if not values:
             return self
-        key = self._next_param("in")
-        self._clauses.append(sql.SQL(f"{column_expr} = ANY(%({key})s)"))
-        self._params[key] = list(values)
+        items = list(values)
+        placeholders = ", ".join(["%s"] * len(items))
+        self._clauses.append(f"{column_expr} IN ({placeholders})")
+        self._params.extend(items)
         return self
 
     def ilike_any(self, column_exprs: Sequence[str], search_text: str | None) -> "WhereBuilder":
-        """Case-insensitive substring match (`ILIKE`) across one or more columns."""
+        """Case-insensitive substring search using `UPPER(col) LIKE UPPER(%s) ESCAPE '\\'` (Lectures 3 & 4)."""
         if not search_text or not search_text.strip():
             return self
         if not column_exprs:
             raise ValueError("column_exprs must not be empty.")
-        key = self._next_param("q")
+
         escaped = (
             search_text.strip()
             .replace("\\", "\\\\")
             .replace("%", "\\%")
             .replace("_", "\\_")
         )
-        parts = [sql.SQL(f"{col} ILIKE %({key})s ESCAPE '\\\\'") for col in column_exprs]
-        self._clauses.append(sql.SQL("(") + sql.SQL(" OR ").join(parts) + sql.SQL(")"))
-        self._params[key] = f"%{escaped}%"
+        pattern = f"%{escaped}%"
+        or_parts = [f"UPPER({col}) LIKE UPPER(%s) ESCAPE '\\'" for col in column_exprs]
+        self._clauses.append("(" + " OR ".join(or_parts) + ")")
+        self._params.extend([pattern] * len(column_exprs))
         return self
 
-    def build(self) -> tuple[sql.Composable, dict[str, Any]]:
+    def build(self) -> tuple[str, list[Any]]:
         if not self._clauses:
-            return sql.SQL("TRUE"), dict(self._params)
-        return sql.SQL(" AND ").join(self._clauses), dict(self._params)
+            return "", []
+        return " WHERE " + " AND ".join(self._clauses), list(self._params)
 
 
 def build_paginated_query(
@@ -101,8 +106,8 @@ def build_paginated_query(
     descending: bool = True,
     limit: int = 25,
     offset: int = 0,
-) -> tuple[sql.Composed, dict[str, Any]]:
-    """Compose a parameterized `SELECT ..., COUNT(*) OVER () AS _total_count ... LIMIT/OFFSET` query."""
+) -> PaginatedSQL:
+    """Build standard `SELECT COUNT(*)` and `SELECT ... ORDER BY ... LIMIT ... OFFSET ...` queries."""
     if default_sort not in sortable_columns:
         raise ValueError(f"default_sort '{default_sort}' must exist in sortable_columns.")
     if limit < 1 or limit > 500:
@@ -114,52 +119,46 @@ def build_paginated_query(
     order_expr = sortable_columns[chosen_key]
     direction = "DESC" if descending else "ASC"
 
-    where_sql, params = where.build()
-    params["_limit"] = limit
-    params["_offset"] = offset
+    where_clause, where_params = where.build()
 
-    query = sql.SQL(
-        """
-        SELECT {select_cols},
-               COUNT(*) OVER () AS _total_count
-        FROM {from_part}
-        WHERE {where_part}
-        ORDER BY {order_col} {direction}
-        LIMIT %(_limit)s OFFSET %(_offset)s
-        """
-    ).format(
-        select_cols=sql.SQL(select_columns),
-        from_part=sql.SQL(from_clause),
-        where_part=where_sql,
-        order_col=sql.SQL(order_expr),
-        direction=sql.SQL(direction),
+    count_sql = f"SELECT COUNT(*) AS total_count FROM {from_clause}{where_clause}"
+    data_sql = (
+        f"SELECT {select_columns}\n"
+        f"FROM {from_clause}"
+        f"{where_clause}\n"
+        f"ORDER BY {order_expr} {direction}\n"
+        f"LIMIT %s OFFSET %s"
     )
-    return query, params
+
+    return PaginatedSQL(
+        count_sql=count_sql,
+        data_sql=data_sql,
+        count_params=where_params,
+        data_params=[*where_params, limit, offset],
+    )
 
 
 def execute_paginated_query(
     cur: psycopg.Cursor,
-    query: sql.Composed,
-    params: dict[str, Any],
+    query: PaginatedSQL,
+    params: Any = None,
     *,
     include_sql: bool = False,
 ) -> PageResult[dict[str, Any]]:
-    """Execute a query produced by `build_paginated_query` and return a `PageResult`."""
-    cur.execute(query, params)
-    raw_rows = cur.fetchall()
+    """Execute count + page queries and return a `PageResult`."""
+    cur.execute(query.count_sql, query.count_params)
+    total_count = int(cur.fetchone()["total_count"])
 
-    total_count = 0
-    clean_rows: list[dict[str, Any]] = []
-    for row in raw_rows:
-        item = dict(row)
-        total_count = int(item.pop("_total_count", 0))
-        clean_rows.append(item)
+    cur.execute(query.data_sql, query.data_params)
+    rows = [dict(r) for r in cur.fetchall()]
 
-    rendered = query.as_string(cur) if include_sql else None
+    limit_val = int(query.data_params[-2])
+    offset_val = int(query.data_params[-1])
+
     return PageResult(
-        rows=clean_rows,
+        rows=rows,
         total_count=total_count,
-        limit=int(params["_limit"]),
-        offset=int(params["_offset"]),
-        rendered_sql=rendered,
+        limit=limit_val,
+        offset=offset_val,
+        rendered_sql=query.data_sql if include_sql else None,
     )

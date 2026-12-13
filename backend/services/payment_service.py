@@ -1,6 +1,7 @@
-"""Wallet top-ups, two-step session payments (`fn_pay_session`), and invoice/ledger queries."""
+"""Wallet top-ups, atomic session payment transactions (`FOR UPDATE`), and invoice/ledger queries."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Sequence
 
 from backend.db import user_transaction
@@ -25,18 +26,83 @@ INVOICE_SORTABLE_COLUMNS = {
 
 
 def pay_session(user: CurrentUser, session_id: int) -> bool:
-    """Step 2 of Decision D-09: deduct wallet balance in an isolated transaction.
+    """Deduct session cost from customer wallet in an atomic transaction (`SELECT ... FOR UPDATE`).
 
-    Returns True when PAID, or False when balance is insufficient (leaving session closed
-    with `payment_status = 'FAILED'` so it can be settled after a top-up).
+    Returns True when PAID, or False when balance is insufficient (setting `payment_status = 'FAILED'`
+    without rolling back the finished session or its invoice).
     """
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
+
     with user_transaction(user) as cur:
         cur.execute(
-            "SELECT fn_pay_session(%s::BIGINT, %s::BIGINT) AS paid",
-            (session_id, user.user_id),
+            """
+            SELECT customer_id, end_time, total_cost, payment_status
+            FROM   sessions
+            WHERE  session_id = %s
+            FOR UPDATE
+            """,
+            (session_id,),
         )
-        return bool(cur.fetchone()["paid"])
+        sess = cur.fetchone()
+        if sess is None:
+            raise ValueError(f"Session {session_id} not found.")
+
+        customer_id = int(sess["customer_id"])
+        if user.role == Role.CUSTOMER and customer_id != user.user_id:
+            raise ValueError("Customers can only pay for their own sessions.")
+        if sess["end_time"] is None or sess["total_cost"] is None:
+            raise ValueError(f"Session {session_id} must be finished before payment.")
+        if sess["payment_status"] == "PAID":
+            return True
+
+        total_cost = Decimal(sess["total_cost"])
+        if total_cost == Decimal("0.00"):
+            cur.execute(
+                "UPDATE sessions SET payment_status = 'PAID' WHERE session_id = %s",
+                (session_id,),
+            )
+            return True
+
+        cur.execute(
+            "SELECT balance FROM customers WHERE customer_id = %s FOR UPDATE",
+            (customer_id,),
+        )
+        cust = cur.fetchone()
+        current_balance = Decimal(cust["balance"])
+
+        if current_balance < total_cost:
+            cur.execute(
+                "UPDATE sessions SET payment_status = 'FAILED' WHERE session_id = %s",
+                (session_id,),
+            )
+            return False
+
+        new_balance = current_balance - total_cost
+        cur.execute(
+            "UPDATE customers SET balance = %s WHERE customer_id = %s",
+            (new_balance, customer_id),
+        )
+        cur.execute(
+            """
+            INSERT INTO balance_transactions (
+                customer_id, session_id, txn_type, amount, balance_after, note, created_by
+            )
+            VALUES (%s, %s, 'SESSION_PAYMENT', %s, %s, %s, %s)
+            """,
+            (
+                customer_id,
+                session_id,
+                total_cost,
+                new_balance,
+                f"Charging session #{session_id}",
+                user.user_id,
+            ),
+        )
+        cur.execute(
+            "UPDATE sessions SET payment_status = 'PAID' WHERE session_id = %s",
+            (session_id,),
+        )
+        return True
 
 
 def finish_and_pay_session(
@@ -64,11 +130,34 @@ def top_up_balance(
     note: str = "Wallet top-up",
 ) -> None:
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
+    if amount <= 0:
+        raise ValueError("Top-up amount must be greater than zero.")
+
     target_customer = user.user_id if user.role == Role.CUSTOMER else (customer_id or user.user_id)
+    dec_amount = Decimal(str(round(amount, 2)))
+
     with user_transaction(user) as cur:
         cur.execute(
-            "CALL sp_top_up_balance(%s::BIGINT, %s::NUMERIC, %s::BIGINT, %s::VARCHAR)",
-            (target_customer, amount, user.user_id, note),
+            "SELECT balance FROM customers WHERE customer_id = %s FOR UPDATE",
+            (target_customer,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise ValueError(f"Customer {target_customer} not found.")
+
+        new_balance = Decimal(row["balance"]) + dec_amount
+        cur.execute(
+            "UPDATE customers SET balance = %s WHERE customer_id = %s",
+            (new_balance, target_customer),
+        )
+        cur.execute(
+            """
+            INSERT INTO balance_transactions (
+                customer_id, session_id, txn_type, amount, balance_after, note, created_by
+            )
+            VALUES (%s, NULL, 'TOP_UP', %s, %s, %s, %s)
+            """,
+            (target_customer, dec_amount, new_balance, note, user.user_id),
         )
 
 
@@ -99,7 +188,7 @@ def search_wallet_transactions(
     wb.lt("bt.created_at", date_to)
     wb.gte("bt.amount", min_amount)
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             bt.txn_id,
             bt.customer_id,
@@ -111,7 +200,7 @@ def search_wallet_transactions(
             bt.note,
             bt.created_at
         """,
-        from_clause="balance_transactions bt JOIN users u ON u.user_id = bt.customer_id",
+        from_clause="balance_transactions bt JOIN users u ON (u.user_id = bt.customer_id)",
         where=wb,
         sortable_columns=WALLET_SORTABLE_COLUMNS,
         default_sort="created_at",
@@ -122,7 +211,7 @@ def search_wallet_transactions(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
 
 
 def search_invoices(
@@ -149,7 +238,7 @@ def search_invoices(
     wb.lt("inv.issued_at", date_to)
     wb.gte("inv.amount", min_amount)
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             inv.invoice_id,
             inv.invoice_no,
@@ -162,8 +251,8 @@ def search_invoices(
         """,
         from_clause="""
             invoices inv
-            JOIN sessions s ON s.session_id = inv.session_id
-            JOIN users u    ON u.user_id = inv.customer_id
+            JOIN sessions s ON (s.session_id = inv.session_id)
+            JOIN users u    ON (u.user_id = inv.customer_id)
         """,
         where=wb,
         sortable_columns=INVOICE_SORTABLE_COLUMNS,
@@ -175,7 +264,7 @@ def search_invoices(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
 
 
 def list_outstanding_sessions(user: CurrentUser) -> list[dict[str, Any]]:

@@ -14,12 +14,21 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from psycopg import sql
 import psycopg
+from psycopg import sql
 
 from backend.db import DatabaseConfigError, get_owner_connection
 
 DB_DIR = PROJECT_ROOT / "db"
+
+GROUP_ROLES = ["ev_admin", "ev_staff", "ev_customer"]
+
+ROLE_ENV_PAIRS = [
+    ("DB_AUTH_USER", "DB_AUTH_PASSWORD", None),
+    ("DB_ADMIN_USER", "DB_ADMIN_PASSWORD", "ev_admin"),
+    ("DB_STAFF_USER", "DB_STAFF_PASSWORD", "ev_staff"),
+    ("DB_CUSTOMER_USER", "DB_CUSTOMER_PASSWORD", "ev_customer"),
+]
 
 
 def ensure_database_exists() -> None:
@@ -47,30 +56,26 @@ def ensure_database_exists() -> None:
                 print(f"Creating database '{target_db}'...")
                 cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_db)))
 
-ROLE_ENV_PAIRS = [
-    ("DB_AUTH_USER", "DB_AUTH_PASSWORD"),
-    ("DB_ADMIN_USER", "DB_ADMIN_PASSWORD"),
-    ("DB_STAFF_USER", "DB_STAFF_PASSWORD"),
-    ("DB_CUSTOMER_USER", "DB_CUSTOMER_PASSWORD"),
-]
 
-
-def discover_sql_files(db_dir: Path) -> list[Path]:
-    if not db_dir.exists():
-        return []
-    return sorted(p for p in db_dir.glob("*.sql") if p.is_file())
-
-
-def sync_app_role_passwords(conn) -> None:
-    """Update passwords for any existing `ev_app_*` roles from `.env` values."""
+def ensure_roles_exist(conn: psycopg.Connection) -> None:
+    """Ensure group roles and application login roles exist with `.env` passwords."""
     with conn.cursor() as cur:
-        for user_var, pw_var in ROLE_ENV_PAIRS:
+        for group_role in GROUP_ROLES:
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (group_role,))
+            if cur.fetchone() is None:
+                cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(group_role)))
+
+        for user_var, pw_var, group_role in ROLE_ENV_PAIRS:
             role_name = os.getenv(user_var)
             role_pw = os.getenv(pw_var)
-            if not role_name or not role_pw:
+            if not role_name:
                 continue
+
             cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role_name,))
-            if cur.fetchone():
+            if cur.fetchone() is None:
+                cur.execute(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(role_name)))
+
+            if role_pw:
                 cur.execute(
                     sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(
                         sql.Identifier(role_name),
@@ -79,16 +84,33 @@ def sync_app_role_passwords(conn) -> None:
                 )
                 print(f"  [role] synced password for {role_name}")
 
+            if group_role:
+                cur.execute(
+                    sql.SQL("GRANT {} TO {}").format(
+                        sql.Identifier(group_role),
+                        sql.Identifier(role_name),
+                    )
+                )
+
+
+def discover_sql_files(db_dir: Path) -> list[Path]:
+    if not db_dir.exists():
+        return []
+    return sorted(p for p in db_dir.glob("*.sql") if p.is_file())
+
 
 def run_migrations(*, reset: bool = False) -> int:
     sql_files = discover_sql_files(DB_DIR)
     if not sql_files:
-        print(f"No SQL files found in {DB_DIR} yet (waiting for Schema v2 DDL files 01..09).")
+        print(f"No SQL files found in {DB_DIR}.")
         return 0
 
     try:
         ensure_database_exists()
         with get_owner_connection() as conn:
+            with conn.transaction():
+                ensure_roles_exist(conn)
+
             with conn.transaction():
                 with conn.cursor() as cur:
                     if reset:
@@ -103,9 +125,6 @@ def run_migrations(*, reset: bool = False) -> int:
                         if script.strip():
                             cur.execute(script)
 
-            with conn.transaction():
-                sync_app_role_passwords(conn)
-
     except DatabaseConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
@@ -119,7 +138,7 @@ def main() -> int:
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="Drop and recreate the public schema before applying db/*.sql (development only).",
+        help="Drop and recreate the public schema before applying db/*.sql.",
     )
     args = parser.parse_args()
     return run_migrations(reset=args.reset)

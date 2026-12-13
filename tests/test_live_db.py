@@ -1,4 +1,4 @@
-"""End-to-end PostgreSQL 19 integration tests verifying RBAC, RLS, triggers, GiST overlap, and SQL search."""
+"""End-to-end PostgreSQL 19 integration tests verifying RBAC GRANTs, triggers, reservation overlap, and SQL search."""
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -55,7 +55,7 @@ def test_db_level_rbac_blocks_staff_from_tariff_and_revenue_views():
                     cur.execute("SELECT password_hash FROM users LIMIT 1")
 
 
-def test_rls_isolates_customer_sessions_and_vehicles():
+def test_customer_where_clause_isolates_sessions():
     customer = auth_service.login("customer@ev.local", "Customer123!")
     admin = auth_service.login("admin@ev.local", "Admin123!")
 
@@ -66,7 +66,7 @@ def test_rls_isolates_customer_sessions_and_vehicles():
     assert all(r["customer_id"] == customer.user_id for r in own_sessions.rows)
 
 
-def test_reservation_gist_overlap_rejected_and_session_two_step_flow():
+def test_reservation_overlap_rejected_and_session_two_step_flow():
     admin = auth_service.login("admin@ev.local", "Admin123!")
 
     # Create a fresh customer with 150 TRY balance (enough to start >=100 TRY, not enough for 40 kWh @ ~8.75)
@@ -108,7 +108,7 @@ def test_reservation_gist_overlap_rejected_and_session_two_step_flow():
         )
         assert r1 > 0
 
-        # Overlapping reservation on same charger -> rejected by GiST EXCLUDE constraint!
+        # Overlapping reservation on same charger -> rejected by FOR UPDATE overlap query!
         with pytest.raises(ValueError, match="overlaps"):
             reservation_service.create_reservation(
                 cust,
@@ -151,13 +151,10 @@ def test_reservation_gist_overlap_rejected_and_session_two_step_flow():
         payment_service.top_up_balance(cust, amount=500.0)
         assert payment_service.pay_session(cust, sid) is True
 
-        # Verify Admin EXPLAIN ANALYZE works
-        plan = report_queries.explain_session_date_index(
-            admin,
-            start_dt=now_utc - timedelta(days=30),
-            end_dt=now_utc + timedelta(days=1),
-        )
-        assert "Execution Time" in plan
+        # Verify Admin Data Dictionary query returns tables, views, constraints, and indexes
+        dd = report_queries.get_data_dictionary(admin)
+        assert len(dd["tables"]) >= 14
+        assert any(idx["index_name"] == "idx_sessions_start_time" for idx in dd["indexes"])
     finally:
         with get_owner_connection() as conn:
             with conn.transaction():

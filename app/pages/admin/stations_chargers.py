@@ -27,7 +27,7 @@ with tab_chargers:
         st_choice = c1.selectbox("Station", ["All Stations", *station_map.keys()])
         connectors = c2.multiselect("Connector Type", [c.value for c in ConnectorType])
         statuses = c3.multiselect("Status", [s.value for s in ChargerStatus])
-        keyword = c4.text_input("Search Code / Model / City (`ILIKE`)")
+        keyword = c4.text_input("Search Code / Model / City (`LIKE`)")
 
         c5, c6, c7, c8 = st.columns(4)
         min_kw = c5.number_input("Min Power (kW)", min_value=0.0, value=0.0, step=22.0)

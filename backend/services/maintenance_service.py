@@ -56,7 +56,7 @@ def search_tasks(
     if overdue_only:
         wb.add_raw("mt.status IN ('SCHEDULED', 'IN_PROGRESS') AND mt.scheduled_date < CURRENT_DATE")
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             mt.task_id,
             mt.charger_id,
@@ -73,9 +73,9 @@ def search_tasks(
         """,
         from_clause="""
             maintenance_tasks mt
-            JOIN chargers ch   ON ch.charger_id = mt.charger_id
-            JOIN stations st   ON st.station_id = ch.station_id
-            LEFT JOIN users su ON su.user_id = mt.assigned_staff_id
+            JOIN chargers ch   ON (ch.charger_id = mt.charger_id)
+            JOIN stations st   ON (st.station_id = ch.station_id)
+            LEFT JOIN users su ON (su.user_id = mt.assigned_staff_id)
         """,
         where=wb,
         sortable_columns=MAINTENANCE_SORTABLE_COLUMNS,
@@ -87,7 +87,7 @@ def search_tasks(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
 
 
 def create_task(

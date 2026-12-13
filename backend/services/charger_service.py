@@ -1,6 +1,6 @@
 """Charger CRUD, operational status updates, compatible search, and SQL filtering."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Sequence
 
 import psycopg
@@ -55,7 +55,7 @@ def search_chargers(
         .ilike_any(["ch.code", "ch.model", "st.name", "st.city"], search_text)
     )
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             ch.charger_id,
             ch.code,
@@ -71,7 +71,7 @@ def search_chargers(
             ch.last_maintenance_date,
             ch.next_maintenance_date
         """,
-        from_clause="chargers ch JOIN stations st ON st.station_id = ch.station_id",
+        from_clause="chargers ch JOIN stations st ON (st.station_id = ch.station_id)",
         where=wb,
         sortable_columns=CHARGER_SORTABLE_COLUMNS,
         default_sort="code",
@@ -82,7 +82,7 @@ def search_chargers(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
 
 
 def get_status_board(user: CurrentUser, *, station_id: int | None = None) -> list[dict[str, Any]]:
@@ -107,12 +107,72 @@ def find_available_chargers(
     station_id: int | None = None,
     max_price: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Call `fn_available_chargers` to find free compatible chargers (Proposal DQL R13)."""
+    """Find free chargers compatible with a vehicle using standard JOIN and NOT IN subqueries."""
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
+    if end_time <= start_time:
+        raise ValueError("End time must be after start time.")
+
     with user_transaction(user) as cur:
         cur.execute(
-            "SELECT * FROM fn_available_chargers(%s::BIGINT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::BIGINT, %s::NUMERIC)",
-            (vehicle_id, start_time, end_time, station_id, max_price),
+            "SELECT customer_id, connector_type FROM vehicles WHERE vehicle_id = %s",
+            (vehicle_id,),
+        )
+        veh = cur.fetchone()
+        if veh is None:
+            raise ValueError(f"Vehicle {vehicle_id} not found.")
+        if user.role == Role.CUSTOMER and int(veh["customer_id"]) != user.user_id:
+            raise ValueError("Customers can only search chargers for their own vehicles.")
+
+        wb = (
+            WhereBuilder()
+            .eq("st.status", "ACTIVE")
+            .eq("ch.connector_type", veh["connector_type"])
+            .eq("ch.station_id", station_id)
+            .lte("ch.cost_per_kwh", max_price)
+        )
+
+        now_utc = datetime.now(timezone.utc)
+        if start_time <= now_utc + timedelta(minutes=5):
+            wb.eq("ch.status", "AVAILABLE")
+            wb.add_raw(
+                "ch.charger_id NOT IN (SELECT s.charger_id FROM sessions s WHERE s.end_time IS NULL)"
+            )
+        else:
+            wb.add_raw("ch.status NOT IN ('MAINTENANCE', 'OUT_OF_SERVICE')")
+
+        wb.add_raw(
+            """
+            ch.charger_id NOT IN (
+                SELECT r.charger_id
+                FROM   reservations r
+                WHERE  r.status = 'CONFIRMED'
+                AND    r.reserved_start < %s
+                AND    r.reserved_end > %s
+            )
+            """,
+            end_time,
+            start_time,
+        )
+
+        where_sql, params = wb.build()
+        cur.execute(
+            f"""
+            SELECT ch.charger_id,
+                   ch.code AS charger_code,
+                   st.station_id,
+                   st.name AS station_name,
+                   st.city,
+                   ch.model,
+                   ch.connector_type,
+                   ch.power_kw,
+                   ch.cost_per_kwh,
+                   ch.status
+            FROM   chargers ch
+            JOIN   stations st ON (st.station_id = ch.station_id)
+            {where_sql}
+            ORDER BY ch.cost_per_kwh ASC, ch.power_kw DESC
+            """,
+            params,
         )
         return [dict(r) for r in cur.fetchall()]
 

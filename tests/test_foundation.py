@@ -49,9 +49,9 @@ def test_where_builder_and_paginated_query_whitelist():
         .gte("s.total_cost", 50)
     )
 
-    query, params = build_paginated_query(
+    pq = build_paginated_query(
         select_columns="s.session_id, s.total_cost",
-        from_clause="sessions s JOIN users u ON u.user_id = s.customer_id",
+        from_clause="sessions s JOIN users u ON (u.user_id = s.customer_id)",
         where=wb,
         sortable_columns={"start_time": "s.start_time", "cost": "s.total_cost"},
         default_sort="start_time",
@@ -61,12 +61,10 @@ def test_where_builder_and_paginated_query_whitelist():
         offset=40,
     )
 
-    sql_text = query.as_string(None)
-    assert "ORDER BY s.start_time DESC" in sql_text
-    assert "DROP TABLE" not in sql_text
-    assert "COUNT(*) OVER () AS _total_count" in sql_text
-    assert params["_limit"] == 20
-    assert params["_offset"] == 40
-    # Wildcards in user text are escaped for ILIKE
-    q_values = [v for k, v in params.items() if k.startswith("q_")]
-    assert q_values == ["%berke\\_100\\%%"]
+    assert "SELECT COUNT(*) AS total_count" in pq.count_sql
+    assert "ORDER BY s.start_time DESC" in pq.data_sql
+    assert "s.payment_status IN (%s, %s)" in pq.data_sql
+    assert "UPPER(u.full_name) LIKE UPPER(%s)" in pq.data_sql
+    assert "DROP TABLE" not in pq.data_sql
+    assert pq.data_params[-2:] == [20, 40]
+    assert "%berke\\_100\\%%" in pq.count_params

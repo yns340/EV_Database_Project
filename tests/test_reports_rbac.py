@@ -1,6 +1,5 @@
 """Unit tests verifying RBAC enforcement on Sude's DQL report queries."""
 
-from datetime import datetime, timezone
 import pytest
 
 from backend.models import CurrentUser, Role
@@ -22,17 +21,13 @@ CUSTOMER_USER = CurrentUser(
 )
 
 
-def test_revenue_and_explain_queries_are_admin_only():
+def test_revenue_and_dictionary_queries_are_admin_only():
     for fn in (
         lambda: report_queries.get_admin_kpis(STAFF_USER),
         lambda: report_queries.get_daily_station_revenue(STAFF_USER),
         lambda: report_queries.get_monthly_station_revenue(STAFF_USER),
         lambda: report_queries.get_top_customers(STAFF_USER),
-        lambda: report_queries.explain_session_date_index(
-            STAFF_USER,
-            start_dt=datetime.now(timezone.utc),
-            end_dt=datetime.now(timezone.utc),
-        ),
+        lambda: report_queries.get_data_dictionary(STAFF_USER),
     ):
         with pytest.raises(AuthorizationError):
             fn()

@@ -26,7 +26,7 @@ user = require_page_role(Role.CUSTOMER)
 
 st.title("🚗 Customer Self-Service Portal")
 st.caption(
-    "Row-level isolated portal (`09_rls.sql`): find compatible chargers (`fn_available_chargers`), manage EVs, book slots, and track wallet & invoices."
+    "Customer self-service portal: find compatible free chargers, manage EVs, book non-overlapping slots, and track wallet & invoices."
 )
 
 stations = station_service.list_stations(user, active_only=True)

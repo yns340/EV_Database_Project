@@ -70,13 +70,13 @@ k2.metric("Energy Delivered", f"{total_kwh:,.1f} kWh", f"{ren_pct:.1f}% solar/ba
 k3.metric("Paid Sessions", f"{paid_cnt:,}")
 k4.metric("Overdue Maint. / Unpaid", f"{len(overdue_rows)} / {len(outstanding_rows)}")
 
-tab_rev, tab_hours, tab_cust, tab_alerts, tab_explain = st.tabs(
+tab_rev, tab_hours, tab_cust, tab_alerts, tab_dict = st.tabs(
     [
         "Daily & Monthly Revenue",
         "Busiest Hours Heatmap",
         "Top Customers (View)",
         "Overdue & Unpaid Alerts",
-        "Index EXPLAIN ANALYZE",
+        "Data Dictionary (Schema Objects)",
     ]
 )
 
@@ -153,15 +153,23 @@ with tab_alerts:
         else:
             st.success("All closed sessions are paid.")
 
-with tab_explain:
-    st.subheader("PostgreSQL Query Planner — `idx_sessions_start_time`")
+with tab_dict:
+    st.subheader("Database Schema Objects & Metadata (Data Dictionary)")
     st.caption(
-        "Demonstrates the B-Tree index on `sessions(start_time)` required by the project proposal."
+        "Lists tables (with `COMMENT ON TABLE` descriptions), views, constraints, and B-Tree / function-based indexes."
     )
-    if st.button("Run EXPLAIN (ANALYZE, BUFFERS)"):
-        start_dt = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
-        end_dt = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
-        plan_text = report_queries.explain_session_date_index(
-            user, start_dt=start_dt, end_dt=end_dt
-        )
-        st.code(plan_text, language="sql")
+    dd = report_queries.get_data_dictionary(user)
+
+    d_c1, d_c2 = st.columns([2, 1])
+    with d_c1:
+        st.markdown("**Tables & Comments**")
+        st.dataframe(pd.DataFrame(dd["tables"]), use_container_width=True, hide_index=True)
+    with d_c2:
+        st.markdown("**Views**")
+        st.dataframe(pd.DataFrame(dd["views"]), use_container_width=True, hide_index=True)
+
+    st.markdown("**Indexes (`03_indexes.sql`)**")
+    st.dataframe(pd.DataFrame(dd["indexes"]), use_container_width=True, hide_index=True)
+
+    st.markdown("**Table Constraints (`PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK`)**")
+    st.dataframe(pd.DataFrame(dd["constraints"]), use_container_width=True, hide_index=True)

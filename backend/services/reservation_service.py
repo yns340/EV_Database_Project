@@ -1,9 +1,7 @@
-"""Reservation creation, cancellation, and SQL filtering (with GiST overlap handling)."""
+"""Reservation creation, cancellation, and SQL filtering (Lecture 3 & 6 overlap check)."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Sequence
-
-import psycopg
 
 from backend.db import user_transaction
 from backend.models import CurrentUser, PageResult, ReservationStatus, Role
@@ -48,7 +46,7 @@ def search_reservations(
     wb.in_list("r.status", statuses)
     wb.ilike_any(["u.full_name", "u.email", "v.license_plate"], customer_text)
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             r.reservation_id,
             r.customer_id,
@@ -63,10 +61,10 @@ def search_reservations(
         """,
         from_clause="""
             reservations r
-            JOIN users u     ON u.user_id = r.customer_id
-            JOIN vehicles v  ON v.vehicle_id = r.vehicle_id
-            JOIN chargers ch ON ch.charger_id = r.charger_id
-            JOIN stations st ON st.station_id = ch.station_id
+            JOIN users u     ON (u.user_id = r.customer_id)
+            JOIN vehicles v  ON (v.vehicle_id = r.vehicle_id)
+            JOIN chargers ch ON (ch.charger_id = r.charger_id)
+            JOIN stations st ON (st.station_id = ch.station_id)
         """,
         where=wb,
         sortable_columns=RESERVATION_SORTABLE_COLUMNS,
@@ -78,7 +76,7 @@ def search_reservations(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
 
 
 def create_reservation(
@@ -90,47 +88,68 @@ def create_reservation(
     reserved_end: datetime,
     customer_id: int | None = None,
 ) -> int:
+    """Create a reservation after locking the charger (`FOR UPDATE`) and checking time overlap."""
     require_role(user, Role.ADMIN, Role.STAFF, Role.CUSTOMER)
+    if reserved_end <= reserved_start:
+        raise ValueError("Reservation end time must be after start time.")
+    if reserved_end - reserved_start > timedelta(hours=4):
+        raise ValueError("Reservation duration cannot exceed 4 hours.")
+
     target_customer = user.user_id if user.role == Role.CUSTOMER else customer_id
 
-    try:
-        with user_transaction(user) as cur:
-            cur.execute(
-                """
-                SELECT v.customer_id, v.connector_type, ch.connector_type AS charger_connector
-                FROM vehicles v
-                CROSS JOIN chargers ch
-                WHERE v.vehicle_id = %s AND ch.charger_id = %s
-                """,
-                (vehicle_id, charger_id),
-            )
-            info = cur.fetchone()
-            if info is None:
-                raise ValueError("Vehicle or charger not found.")
+    with user_transaction(user) as cur:
+        cur.execute(
+            "SELECT customer_id, connector_type FROM vehicles WHERE vehicle_id = %s",
+            (vehicle_id,),
+        )
+        veh = cur.fetchone()
+        if veh is None:
+            raise ValueError("Vehicle not found.")
 
-            owner_id = int(info["customer_id"])
-            if target_customer is not None and owner_id != target_customer:
-                raise ValueError("Selected vehicle does not belong to this customer.")
-            if info["connector_type"] != info["charger_connector"]:
-                raise ValueError(
-                    f"Connector mismatch: vehicle uses {info['connector_type']}, charger is {info['charger_connector']}."
-                )
+        # Lock charger row (Lecture 6 FOR UPDATE) so concurrent bookings cannot overlap
+        cur.execute(
+            "SELECT charger_id, connector_type FROM chargers WHERE charger_id = %s FOR UPDATE",
+            (charger_id,),
+        )
+        ch = cur.fetchone()
+        if ch is None:
+            raise ValueError("Charger not found.")
 
-            cur.execute(
-                """
-                INSERT INTO reservations (
-                    customer_id, vehicle_id, charger_id, reserved_start, reserved_end
-                )
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING reservation_id
-                """,
-                (owner_id, vehicle_id, charger_id, reserved_start, reserved_end),
+        owner_id = int(veh["customer_id"])
+        if target_customer is not None and owner_id != target_customer:
+            raise ValueError("Selected vehicle does not belong to this customer.")
+        if veh["connector_type"] != ch["connector_type"]:
+            raise ValueError(
+                f"Connector mismatch: vehicle uses {veh['connector_type']}, charger is {ch['connector_type']}."
             )
-            return int(cur.fetchone()["reservation_id"])
-    except psycopg.errors.ExclusionViolation as exc:
-        raise ValueError(
-            "Selected time window overlaps with an existing confirmed reservation on this charger."
-        ) from exc
+
+        cur.execute(
+            """
+            SELECT COUNT(*) AS conflict_count
+            FROM   reservations
+            WHERE  charger_id = %s
+            AND    status = 'CONFIRMED'
+            AND    reserved_start < %s
+            AND    reserved_end > %s
+            """,
+            (charger_id, reserved_end, reserved_start),
+        )
+        if int(cur.fetchone()["conflict_count"]) > 0:
+            raise ValueError(
+                "Selected time window overlaps with an existing confirmed reservation on this charger."
+            )
+
+        cur.execute(
+            """
+            INSERT INTO reservations (
+                customer_id, vehicle_id, charger_id, reserved_start, reserved_end
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING reservation_id
+            """,
+            (owner_id, vehicle_id, charger_id, reserved_start, reserved_end),
+        )
+        return int(cur.fetchone()["reservation_id"])
 
 
 def cancel_reservation(user: CurrentUser, reservation_id: int) -> None:
@@ -140,10 +159,10 @@ def cancel_reservation(user: CurrentUser, reservation_id: int) -> None:
             cur.execute(
                 """
                 UPDATE reservations
-                SET status = %s
-                WHERE reservation_id = %s
-                  AND customer_id = %s
-                  AND status = 'CONFIRMED'
+                SET    status = %s
+                WHERE  reservation_id = %s
+                AND    customer_id = %s
+                AND    status = 'CONFIRMED'
                 """,
                 (ReservationStatus.CANCELLED.value, reservation_id, user.user_id),
             )
@@ -151,9 +170,9 @@ def cancel_reservation(user: CurrentUser, reservation_id: int) -> None:
             cur.execute(
                 """
                 UPDATE reservations
-                SET status = %s
-                WHERE reservation_id = %s
-                  AND status = 'CONFIRMED'
+                SET    status = %s
+                WHERE  reservation_id = %s
+                AND    status = 'CONFIRMED'
                 """,
                 (ReservationStatus.CANCELLED.value, reservation_id),
             )

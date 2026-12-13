@@ -43,7 +43,7 @@ def search_users(
         .eq("u.is_active", is_active)
     )
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             u.user_id,
             u.full_name,
@@ -59,9 +59,9 @@ def search_users(
         """,
         from_clause="""
             users u
-            LEFT JOIN staff s     ON s.staff_id = u.user_id
-            LEFT JOIN stations st ON st.station_id = s.station_id
-            LEFT JOIN customers c ON c.customer_id = u.user_id
+            LEFT JOIN staff s     ON (s.staff_id = u.user_id)
+            LEFT JOIN stations st ON (st.station_id = s.station_id)
+            LEFT JOIN customers c ON (c.customer_id = u.user_id)
         """,
         where=wb,
         sortable_columns=USER_SORTABLE_COLUMNS,
@@ -73,7 +73,7 @@ def search_users(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
 
 
 def create_staff_or_admin(

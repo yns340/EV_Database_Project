@@ -130,10 +130,10 @@ def search_customers(
     )
     if only_with_failed_payments:
         wb.add_raw(
-            "EXISTS (SELECT 1 FROM sessions s WHERE s.customer_id = c.customer_id AND s.payment_status = 'FAILED')"
+            "c.customer_id IN (SELECT s.customer_id FROM sessions s WHERE s.payment_status = 'FAILED')"
         )
 
-    query, params = build_paginated_query(
+    query = build_paginated_query(
         select_columns="""
             c.customer_id,
             u.full_name,
@@ -144,7 +144,7 @@ def search_customers(
             u.created_at,
             (SELECT COUNT(*) FROM vehicles v WHERE v.customer_id = c.customer_id) AS vehicle_count
         """,
-        from_clause="customers c JOIN users u ON u.user_id = c.customer_id",
+        from_clause="customers c JOIN users u ON (u.user_id = c.customer_id)",
         where=wb,
         sortable_columns=CUSTOMER_SORTABLE_COLUMNS,
         default_sort="full_name",
@@ -155,4 +155,4 @@ def search_customers(
     )
 
     with user_transaction(user) as cur:
-        return execute_paginated_query(cur, query, params, include_sql=include_sql)
+        return execute_paginated_query(cur, query, include_sql=include_sql)
